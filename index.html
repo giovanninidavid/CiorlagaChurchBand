@@ -107,6 +107,8 @@ nav.bn a.on{color:var(--accent);font-weight:600}
 .f textarea{min-height:46vh;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:14px;line-height:1.45;white-space:pre;overflow-wrap:normal;overflow-x:auto}
 .row{display:flex;gap:10px}
 .row>*{flex:1;min-width:0}
+.adatto{flex-wrap:wrap;gap:8px}
+.adatto>*{flex:1 1 140px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:12px;padding:12px 16px;font-weight:600;background:var(--accent);color:var(--accent-ink);min-height:46px}
 .btn.sec{background:var(--surface2);color:var(--text);border:1px solid var(--line)}
 .btn.dng{background:transparent;color:var(--danger);border:1px solid var(--danger)}
@@ -159,8 +161,16 @@ code{background:var(--surface2);padding:1px 5px;border-radius:5px;font-size:.9em
    ============================================================ */
 const KEY = 'canti.v1';
 const MOMENTI = ['Ingresso','Atto penitenziale','Gloria','Salmo','Alleluia','Offertorio','Santo',
-  'Mistero della fede','Padre nostro','Agnello di Dio','Comunione','Ringraziamento','Finale'];
-const TAG_EXTRA = ['Mariano','Avvento','Natale','Quaresima','Pasqua','Pentecoste'];
+  'Mistero della fede','Padre nostro','Pace','Agnello di Dio','Comunione','Ringraziamento','Finale'];
+// Voci del menu "Adatto per" (il primo dei tre campi); gli altri due sono liberi.
+const ADATTO = ['Alleluia','Offertorio','Santo','Pace','Comunione','Pasqua','Natale'];
+// divide i tag di un canto nei tre campi "Adatto per"
+function splitAdatto(tags){
+  const t = [...(tags || [])];
+  const i = t.findIndex(x => ADATTO.includes(x));
+  const sel = i >= 0 ? t.splice(i, 1)[0] : '';
+  return [sel, t[0] || '', t.slice(1).join(', ')];
+}
 
 // Canti di esempio (testi inventati, solo per provare l'app).
 const SEED = [
@@ -509,7 +519,7 @@ function viewSong(id, setId, idx){
       (set ? '' : '<button class="tb" data-act="addset">＋ Scaletta</button>') +
     '</div>' +
     '<article class="sheet' + (p.chords ? '' : ' hidech') + (set ? ' withbar' : '') + '" id="sheet" style="font-size:' + p.fs + 'px">' +
-      ((song.num || song.author || (song.tags || []).length) ? '<p class="meta">' + esc([song.num ? 'n. ' + song.num : '', song.author, (song.tags || []).join(', ')].filter(Boolean).join(' · ')) + '</p>' : '') +
+      ((song.num || song.author || (song.tags || []).length) ? '<p class="meta">' + esc([song.num ? 'n. ' + song.num : '', song.author, (song.tags || []).length ? 'Adatto per: ' + song.tags.join(', ') : ''].filter(Boolean).join(' · ')) + '</p>' : '') +
       renderBody(song.body, shift, p.notation) + '</article>' +
     (set ? '<div class="setbar"><button class="btn sec" data-act="prev"' + (idx === 0 ? ' disabled style="opacity:.4"' : '') + '>‹</button>' +
       '<div class="mid"><b>' + esc(item.moment || set.name) + '</b>' + (idx + 1) + ' di ' + set.items.length +
@@ -541,6 +551,7 @@ function viewEdit(id){
   const isNew = id === 'new' || !songById(id);
   const s = isNew ? Object.assign({ id:'', num:'', title:'', author:'', key:'', tags:[], body:'' }, draft || {}) : songById(id);
   const fromScan = isNew && draft && draft.fromScan;
+  const ad = splitAdatto(s.tags);
   cur = { editId: isNew ? null : s.id, draftImg: fromScan ? draft.img : null };
   app.innerHTML = header(isNew ? 'Nuovo canto' : 'Modifica', backBtn, '<button class="ib txt" data-act="savesong">Salva</button>') +
     '<div class="wrap">' +
@@ -550,8 +561,10 @@ function viewEdit(id){
     '<div class="row"><label class="f"><span>Numero</span><input id="e_num" value="' + esc(s.num) + '" inputmode="numeric" placeholder="—"></label>' +
     '<label class="f"><span>Tonalità</span><input id="e_key" value="' + esc(s.key) + '" placeholder="Es. Re o D"></label></div>' +
     '<label class="f"><span>Autore</span><input id="e_author" value="' + esc(s.author) + '"></label>' +
-    '<label class="f"><span>Momenti / tag (separati da virgola)</span><input id="e_tags" list="taglist" value="' + esc((s.tags || []).join(', ')) + '" placeholder="Es. Ingresso, Avvento"></label>' +
-    '<datalist id="taglist">' + [...MOMENTI, ...TAG_EXTRA].map(t => '<option value="' + esc(t) + '">').join('') + '</datalist>' +
+    '<div class="f"><span>Adatto per</span><div class="row adatto">' +
+      '<select id="e_ad1" aria-label="Adatto per (dall’elenco)"><option value="">— scegli —</option>' + ADATTO.map(t => '<option' + (t === ad[0] ? ' selected' : '') + '>' + esc(t) + '</option>').join('') + '</select>' +
+      '<input id="e_ad2" aria-label="Adatto per (libero)" value="' + esc(ad[1]) + '" placeholder="Es. Ingresso">' +
+      '<input id="e_ad3" aria-label="Adatto per (libero)" value="' + esc(ad[2]) + '" placeholder="Es. Avvento"></div></div>' +
     '<label class="f"><span>Testo e accordi</span><textarea id="e_body" spellcheck="false" autocapitalize="off" placeholder="[Do]Testo con gli [Sol]accordi tra parentesi quadre">' + esc(s.body) + '</textarea></label>' +
     '<div class="btns"><button class="btn sec" data-act="convert">Converti “accordi sopra il testo”</button><button class="btn sec" data-act="preview">Anteprima</button></div>' +
     '<p class="hint">Formato <b>ChordPro</b>: metti l’accordo tra parentesi quadre davanti alla sillaba, es. <code>[Re]Si apre il [La]cielo</code>. ' +
@@ -565,7 +578,7 @@ function viewEdit(id){
 function readForm(){
   const v = id => document.getElementById(id).value.trim();
   return { title:v('e_title'), num:v('e_num'), key:v('e_key'), author:v('e_author'),
-    tags:v('e_tags').split(',').map(x => x.trim()).filter(Boolean), body:document.getElementById('e_body').value.replace(/\s+$/, '') };
+    tags:[...new Set([v('e_ad1'), ...v('e_ad2').split(','), ...v('e_ad3').split(',')].map(x => x.trim()).filter(Boolean))], body:document.getElementById('e_body').value.replace(/\s+$/, '') };
 }
 
 /* ---------- Scalette ---------- */
