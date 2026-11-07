@@ -31,6 +31,7 @@
   --line:#332e3d; --accent:#a77bf0; --accent-ink:#140c20; --chord:#ffb27a; --danger:#ff7a7a;
   --shadow:none; color-scheme: dark;
 }
+[hidden]{display:none!important}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text)}
 body{font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
@@ -73,11 +74,13 @@ nav.bn a.on{color:var(--accent);font-weight:600}
 .empty{text-align:center;color:var(--muted);padding:40px 16px}
 
 /* tools */
-.tools{display:flex;flex-wrap:wrap;gap:6px;padding:8px 16px;background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:calc(57px + env(safe-area-inset-top));z-index:6}
+.tools{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;gap:6px;padding:8px 16px;background:var(--surface);border-bottom:1px solid var(--line);position:sticky;top:calc(57px + env(safe-area-inset-top));z-index:6}
 .tb{border:1px solid var(--line);background:var(--surface2);border-radius:10px;padding:6px 10px;min-height:36px;font-size:14px;font-weight:600}
 .tb.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .grp{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface2)}
 .grp .tb{border:0;border-radius:0;background:transparent}
+.grp .tb.on{background:var(--accent);color:var(--accent-ink)}
+.tools>*{flex:none}
 .grp .kv{padding:0 8px;font-weight:700;color:var(--chord);min-width:64px;text-align:center;font-size:14px;border:0;background:transparent}
 
 /* song sheet */
@@ -210,7 +213,7 @@ function load(){
   try { s = JSON.parse(localStorage.getItem(KEY)); } catch(e) {}
   if (!s || !Array.isArray(s.songs)) s = { songs: SEED.map(x => ({...x, tags:[...x.tags]})), sets: [], prefs: {} };
   s.sets = s.sets || [];
-  s.prefs = Object.assign({ fs:19, theme:'auto', notation:'orig', chords:true }, s.prefs || {});
+  s.prefs = Object.assign({ fs:19, theme:'auto', notation:'orig', chords:true, speed:4 }, s.prefs || {});
   return s;
 }
 let state = load();
@@ -439,6 +442,40 @@ async function wakeOn(){ wantWake = true; try { if ('wakeLock' in navigator && !
 function wakeOff(){ wantWake = false; if (wake){ wake.release().catch(()=>{}); wake = null; } }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wantWake) wakeOn(); });
 
+/* scorrimento automatico del canto */
+let asOn = false, asRaf = 0, asLast = 0, asAcc = 0, asTouch = false;
+const asSpeed = () => 8 * Math.pow(1.35, state.prefs.speed - 1);   // livello 1–10 → 8…118 px/s
+const atBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+function asUI(){
+  const b = document.getElementById('asbtn');
+  if (b){ b.classList.toggle('on', asOn); b.textContent = asOn ? '❚❚ Ferma' : '▶ Scorri'; }
+}
+function asStart(){
+  if (atBottom()) window.scrollTo(0, 0);
+  asOn = true; asLast = 0; asAcc = 0; asUI();
+  const step = t => {
+    if (!asOn) return;
+    if (asLast && !asTouch){
+      asAcc += asSpeed() * Math.min(0.1, (t - asLast) / 1000);
+      const px = Math.floor(asAcc);
+      if (px >= 1){ window.scrollBy(0, px); asAcc -= px; }
+      if (atBottom()) { asStop(); return; }
+    }
+    asLast = t; asRaf = requestAnimationFrame(step);
+  };
+  asRaf = requestAnimationFrame(step);
+}
+function asStop(){ asOn = false; cancelAnimationFrame(asRaf); asUI(); }
+// mostra i comandi solo se il canto è più lungo dello schermo
+function asCheckFits(){
+  const g = document.getElementById('asgrp');
+  if (g) requestAnimationFrame(() => { g.hidden = document.documentElement.scrollHeight <= window.innerHeight + 8; if (g.hidden) asStop(); });
+}
+// mentre tieni il dito sullo schermo lo scorrimento si mette in pausa
+window.addEventListener('touchstart', () => { asTouch = true; }, { passive:true });
+window.addEventListener('touchend', () => { asTouch = false; asAcc = 0; }, { passive:true });
+window.addEventListener('touchcancel', () => { asTouch = false; }, { passive:true });
+
 /* ============================================================
    Schermate
    ============================================================ */
@@ -450,6 +487,7 @@ function route(){
   const [a, b, c] = parts;
   let nav = 'home';
   wakeOff();
+  asStop();
   cur = {};
   if (!a || a === 'home') viewHome();
   else if (a === 'song') viewSong(b, null, null);
@@ -516,6 +554,9 @@ function viewSong(id, setId, idx){
       '<div class="grp"><button class="tb" data-act="fs" data-d="-1">A−</button><button class="tb" data-act="fs" data-d="1">A+</button></div>' +
       '<button class="tb' + (p.chords ? ' on' : '') + '" data-act="tgch">Accordi</button>' +
       '<button class="tb" data-act="nota">' + ntLbl + '</button>' +
+      '<div class="grp" id="asgrp"><button class="tb' + (asOn ? ' on' : '') + '" data-act="as" id="asbtn">' + (asOn ? '❚❚ Ferma' : '▶ Scorri') + '</button>' +
+        '<button class="tb" data-act="asp" data-d="-1" aria-label="Più lento">−</button><span class="kv" id="asv" title="Velocità">' + state.prefs.speed + '</span>' +
+        '<button class="tb" data-act="asp" data-d="1" aria-label="Più veloce">+</button></div>' +
       (set ? '' : '<button class="tb" data-act="addset">＋ Scaletta</button>') +
     '</div>' +
     '<article class="sheet' + (p.chords ? '' : ' hidech') + (set ? ' withbar' : '') + '" id="sheet" style="font-size:' + p.fs + 'px">' +
@@ -526,6 +567,7 @@ function viewSong(id, setId, idx){
       (set.items[idx + 1] && songById(set.items[idx + 1].songId) ? ' · poi: ' + esc(songById(set.items[idx + 1].songId).title) : '') + '</div>' +
       '<button class="btn sec" data-act="next"' + (idx >= set.items.length - 1 ? ' disabled style="opacity:.4"' : '') + '>›</button></div>' : '');
   wakeOn();
+  asCheckFits();
   if (set) addSwipe(document.getElementById('sheet'));
 }
 function addSwipe(el){
@@ -889,7 +931,9 @@ const ACT = {
     save(); rerenderSong();
   },
   tr0: () => { if (cur.item) cur.item.shift = 0; else cur.song.shift = 0; save(); rerenderSong(); },
-  fs: el => { state.prefs.fs = Math.max(12, Math.min(40, state.prefs.fs + (+el.dataset.d) * 2)); save(); document.getElementById('sheet').style.fontSize = state.prefs.fs + 'px'; },
+  fs: el => { state.prefs.fs = Math.max(12, Math.min(40, state.prefs.fs + (+el.dataset.d) * 2)); save(); document.getElementById('sheet').style.fontSize = state.prefs.fs + 'px'; asCheckFits(); },
+  as: () => { if (asOn) asStop(); else asStart(); },
+  asp: el => { state.prefs.speed = Math.max(1, Math.min(10, state.prefs.speed + (+el.dataset.d))); save(); const v = document.getElementById('asv'); if (v) v.textContent = state.prefs.speed; },
   tgch: el => { state.prefs.chords = !state.prefs.chords; save(); el.classList.toggle('on', state.prefs.chords); document.getElementById('sheet').classList.toggle('hidech', !state.prefs.chords); },
   nota: () => { const o = ['orig', 'it', 'en']; state.prefs.notation = o[(o.indexOf(state.prefs.notation) + 1) % 3]; save(); rerenderSong(); },
   prev: () => playStep(-1),
