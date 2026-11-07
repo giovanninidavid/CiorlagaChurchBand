@@ -146,10 +146,10 @@ code{background:var(--surface2);padding:1px 5px;border-radius:5px;font-size:.9em
 <body>
 <div id="app"></div>
 <nav class="bn" id="nav">
-  <a href="#/" data-n="home"><span>♫</span>Canti</a>
-  <a href="#/sets" data-n="sets"><span>☰</span>Scalette</a>
-  <a href="#/scan" data-n="scan"><span>📷</span>Scansiona</a>
-  <a href="#/settings" data-n="settings"><span>⚙︎</span>Opzioni</a>
+  <a href="#home" data-n="home"><span>♫</span>Canti</a>
+  <a href="#sets" data-n="sets"><span>☰</span>Scalette</a>
+  <a href="#scan" data-n="scan"><span>📷</span>Scansiona</a>
+  <a href="#settings" data-n="settings"><span>⚙︎</span>Opzioni</a>
 </nav>
 
 <script>
@@ -395,7 +395,7 @@ function toast(msg, ms){
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
   document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2600);
 }
-function goBack(fallback){ if (history.length > 1) history.back(); else location.hash = fallback || '#/'; }
+function goBack(fallback){ if (history.length > 1) history.back(); else location.hash = fallback || '#home'; }
 function header(title, left, right){
   return '<header class="top">' + (left || '') + '<h1>' + esc(title) + '</h1>' + (right || '') + '</header>';
 }
@@ -413,6 +413,14 @@ function modal(title, bodyHTML){
   document.body.appendChild(m);
   return m;
 }
+function askConfirm(msg, okLabel, onOk){
+  const m = modal('Conferma', '<p style="margin:0 0 16px">' + esc(msg) + '</p><div class="btns"><button class="btn dng" id="cf_ok">' + esc(okLabel) + '</button><button class="btn sec" data-act="closemodal">Annulla</button></div>');
+  m.querySelector('#cf_ok').addEventListener('click', () => { closeModal(); onOk(); });
+}
+function showCopy(text){
+  const m = modal('Copia il testo', '<textarea readonly style="width:100%;min-height:200px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface)">' + esc(text) + '</textarea>');
+  const ta = m.querySelector('textarea'); ta.focus(); ta.select();
+}
 function closeModal(){ const m = document.getElementById('modal'); if (m) m.remove(); }
 
 /* wake lock: schermo sempre acceso durante la lettura */
@@ -428,12 +436,12 @@ let homeQ = '', homeTag = '', draft = null, cur = {};
 
 function route(){
   closeModal();
-  const parts = (location.hash.slice(1) || '/').split('/').filter(Boolean);
+  const parts = location.hash.slice(1).split('-').filter(Boolean);
   const [a, b, c] = parts;
   let nav = 'home';
   wakeOff();
   cur = {};
-  if (!a) viewHome();
+  if (!a || a === 'home') viewHome();
   else if (a === 'song') viewSong(b, null, null);
   else if (a === 'play') { viewSong(null, b, +c || 0); nav = 'sets'; }
   else if (a === 'edit') viewEdit(b);
@@ -456,7 +464,7 @@ function viewHome(){
     '<div class="wrap" style="padding-top:4px"><ul class="list" id="res"></ul></div>';
   const q = document.getElementById('q');
   q.addEventListener('input', () => { homeQ = q.value; renderResults(); });
-  q.addEventListener('keydown', e => { if (e.key === 'Enter'){ const f = searchSongs(homeQ, homeTag)[0]; if (f) location.hash = '#/song/' + f.id; } });
+  q.addEventListener('keydown', e => { if (e.key === 'Enter'){ const f = searchSongs(homeQ, homeTag)[0]; if (f) location.hash = '#song-' + f.id; } });
   renderResults();
 }
 function songItem(s, act){
@@ -524,7 +532,7 @@ function playStep(d){
   if (!set) return;
   const n = idx + d;
   if (n < 0 || n >= set.items.length) return;
-  location.replace('#/play/' + set.id + '/' + n);
+  location.replace('#play-' + set.id + '-' + n);
 }
 function rerenderSong(){ const y = window.scrollY; const { song, set, idx } = cur; viewSong(song && song.id, set && set.id, idx); window.scrollTo(0, y); }
 
@@ -754,7 +762,7 @@ async function runScan(files){
     if (lines[0] && !/[\[{]/.test(lines[0]) && lines[0].length < 60){ title = lines[0].trim(); lines.shift(); }
     const b2 = lines.join('\n').trim();
     draft = { fromScan:true, title: title.charAt(0) + title.slice(1).toLowerCase(), body:b2, key:'', img:firstImg };
-    location.hash = '#/edit/new';
+    location.hash = '#edit-new';
   } catch(e){
     console.error(e);
     ocrStatus('Errore: ' + (e && e.message ? e.message : e), 0);
@@ -847,8 +855,8 @@ async function importFiles(files){
 }
 function shareText(text, title){
   if (navigator.share) navigator.share({ title, text }).catch(() => {});
-  else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('Copiato negli appunti'), () => prompt('Copia il testo:', text));
-  else prompt('Copia il testo:', text);
+  else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('Copiato negli appunti'), () => showCopy(text));
+  else showCopy(text);
 }
 
 /* ============================================================
@@ -857,10 +865,10 @@ function shareText(text, title){
 const ACT = {
   back: () => goBack(),
   closemodal: () => closeModal(),
-  new: () => { draft = null; location.hash = '#/edit/new'; },
-  open: el => { location.hash = '#/song/' + el.dataset.id; },
+  new: () => { draft = null; location.hash = '#edit-new'; },
+  open: el => { location.hash = '#song-' + el.dataset.id; },
   tag: el => { homeTag = el.dataset.tag; document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === el)); renderResults(); },
-  edit: () => { location.hash = '#/edit/' + cur.song.id; },
+  edit: () => { location.hash = '#edit-' + cur.song.id; },
   tr: el => {
     const d = +el.dataset.d;
     if (cur.item){ cur.item.shift = (((cur.item.shift || 0) + d + 18) % 12) - 6; }
@@ -893,14 +901,16 @@ const ACT = {
     if (cur.editId){ s = songById(cur.editId); Object.assign(s, f); }
     else { s = Object.assign({ id:uid() }, f); state.songs.push(s); }
     s.updated = Date.now();
-    if (save()) { toast('Salvato'); location.replace('#/song/' + s.id); }
+    if (save()) { toast('Salvato'); location.replace('#song-' + s.id); }
   },
   delsong: () => {
     const s = songById(cur.editId);
-    if (!s || !confirm('Eliminare “' + s.title + '”? L’operazione non si può annullare.')) return;
-    state.songs = state.songs.filter(x => x.id !== s.id);
-    for (const st of state.sets) st.items = st.items.filter(i => i.songId !== s.id);
-    save(); location.hash = '#/';
+    if (!s) return;
+    askConfirm('Eliminare “' + s.title + '”? L’operazione non si può annullare.', 'Elimina canto', () => {
+      state.songs = state.songs.filter(x => x.id !== s.id);
+      for (const st of state.sets) st.items = st.items.filter(i => i.songId !== s.id);
+      save(); location.hash = '#home';
+    });
   },
   convert: () => {
     const ta = document.getElementById('e_body');
@@ -913,9 +923,9 @@ const ACT = {
     pv.innerHTML = '<div class="card"><h2>Anteprima</h2><div class="sheet" style="padding:0;font-size:' + state.prefs.fs + 'px">' + renderBody(f.body, 0, state.prefs.notation) + '</div></div>';
     pv.scrollIntoView({ behavior:'smooth' });
   },
-  newset: () => { const s = newSet(); location.hash = '#/set/' + s.id; },
-  openset: el => { location.hash = '#/set/' + el.dataset.id; },
-  play: el => { const s = cur.set; if (!s.items.length){ toast('Aggiungi prima qualche canto'); return; } location.hash = '#/play/' + s.id + '/' + (+el.dataset.i || 0); },
+  newset: () => { const s = newSet(); location.hash = '#set-' + s.id; },
+  openset: el => { location.hash = '#set-' + el.dataset.id; },
+  play: el => { const s = cur.set; if (!s.items.length){ toast('Aggiungi prima qualche canto'); return; } location.hash = '#play-' + s.id + '-' + (+el.dataset.i || 0); },
   mv: el => {
     const s = cur.set, i = +el.dataset.i, j = i + (+el.dataset.d);
     if (j < 0 || j >= s.items.length) return;
@@ -923,7 +933,7 @@ const ACT = {
   },
   rmitem: el => { cur.set.items.splice(+el.dataset.i, 1); save(); viewSet(cur.set.id); },
   additem: () => { const s = cur.set; pickSong(song => { addToSet(s, song, song.shift || 0); viewSet(s.id); }); },
-  delset: () => { if (!confirm('Eliminare la scaletta “' + cur.set.name + '”?')) return; state.sets = state.sets.filter(x => x !== cur.set); save(); location.hash = '#/sets'; },
+  delset: () => { const st = cur.set; askConfirm('Eliminare la scaletta “' + st.name + '”?', 'Elimina scaletta', () => { state.sets = state.sets.filter(x => x !== st); save(); location.hash = '#sets'; }); },
   shareset: () => {
     const s = cur.set;
     const txt = s.name + '\n' + s.items.map((it, i) => { const so = songById(it.songId); if (!so) return null;
