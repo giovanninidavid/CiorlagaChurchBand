@@ -70,6 +70,7 @@ nav.bn a.on{color:var(--accent);font-weight:600}
 .item .bd{flex:1;min-width:0}
 .item .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .item .s{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{display:inline-block;vertical-align:middle;font-size:11px;font-weight:600;color:var(--accent);border:1px solid var(--accent);border-radius:999px;padding:0 7px;margin-left:4px}
 .item .k{font-weight:700;color:var(--chord);font-size:14px}
 .empty{text-align:center;color:var(--muted);padding:40px 16px}
 
@@ -208,21 +209,82 @@ const SEED = [
 [Fa]che il giorno è [Sol]nuovo e la [Do]notte è finita.` }
 ];
 
+// state.shared = archivio comune del coro (scaricato da canti.json, solo lettura)
+// state.songs  = canti personali di questo telefono + modifiche personali ai canti comuni (stesso id)
+const SEED_IDS = SEED.map(x => x.id);
+const cleanSong = x => ({ id:String(x.id || uid()), num:String(x.num || ''), title:String(x.title || 'Senza titolo'), author:String(x.author || ''),
+  key:String(x.key || ''), tags:Array.isArray(x.tags) ? x.tags.map(String).filter(Boolean) : [], body:String(x.body || '') });
 function load(){
   let s = null;
   try { s = JSON.parse(localStorage.getItem(KEY)); } catch(e) {}
-  if (!s || !Array.isArray(s.songs)) s = { songs: SEED.map(x => ({...x, tags:[...x.tags]})), sets: [], prefs: {} };
+  if (!s || !Array.isArray(s.songs)) s = { songs: [], sets: [], prefs: {} };
   s.sets = s.sets || [];
   s.prefs = Object.assign({ fs:19, theme:'auto', notation:'orig', chords:true, speed:4 }, s.prefs || {});
+  s.shifts = s.shifts || {};
+  for (const x of s.songs) if (x.shift){ s.shifts[x.id] = x.shift; delete x.shift; }
+  if (!s.shared || !Array.isArray(s.shared.songs)) {
+    s.shared = { updated:'', songs: SEED.map(cleanSong) };   // usato finché non arriva canti.json
+    // versioni precedenti: i canti di esempio erano tra quelli personali
+    s.songs = s.songs.filter(x => !SEED_IDS.includes(x.id));
+  }
   return s;
 }
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
 let state = load();
+let _all = null;
 function save(){
+  _all = null;
   try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
   catch(e){ toast('Impossibile salvare: memoria piena o bloccata. Fai un backup da Opzioni.'); return false; }
 }
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
-const songById = id => state.songs.find(s => s.id === id);
+// tutti i canti visibili: archivio comune (con le eventuali modifiche personali) + canti personali
+function allSongs(){
+  if (_all) return _all;
+  const local = new Map(state.songs.map(x => [x.id, x]));
+  const out = state.shared.songs.map(x => local.get(x.id) || x);
+  const sharedIds = new Set(state.shared.songs.map(x => x.id));
+  for (const x of state.songs) if (!sharedIds.has(x.id)) out.push(x);
+  return (_all = out);
+}
+const songById = id => allSongs().find(s => s.id === id);
+const isShared = id => state.shared.songs.some(x => x.id === id);
+const localById = id => state.songs.find(x => x.id === id);
+// 'comune' | 'modificato' (comune con modifiche personali) | 'personale'
+const origin = id => isShared(id) ? (localById(id) ? 'modificato' : 'comune') : 'personale';
+const getShift = id => state.shifts[id] || 0;
+const sameSong = (a, b) => ['num','title','author','key','body'].every(k => (a[k] || '') === (b[k] || '')) && (a.tags || []).join('|') === (b.tags || []).join('|');
+
+/* ---------- aggiornamento dell'archivio comune ---------- */
+let lastSync = 0, syncing = false;
+async function refreshShared(manual){
+  if (syncing) return;
+  syncing = true;
+  try {
+    const r = await fetch('canti.json', { cache:'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    const songs = (Array.isArray(data) ? data : data.songs || []).filter(x => x && typeof x.body === 'string').map(cleanSong);
+    if (!songs.length) throw new Error('archivio vuoto');
+    const changed = JSON.stringify(songs) !== JSON.stringify(state.shared.songs);
+    state.shared = { updated: String(data.updated || ''), songs };
+    // le copie personali identiche alla versione comune non servono più
+    const byId = new Map(songs.map(x => [x.id, x]));
+    state.songs = state.songs.filter(x => !(byId.has(x.id) && sameSong(x, byId.get(x.id))));
+    lastSync = Date.now();
+    save();
+    if (manual) toast(changed ? 'Archivio aggiornato: ' + songs.length + ' canti' : 'L’archivio è già aggiornato');
+    if (changed || manual) refreshCurrentView();
+  } catch(e){
+    if (manual) toast('Non riesco a scaricare l’archivio. Controlla la connessione e riprova.');
+  } finally { syncing = false; }
+}
+function refreshCurrentView(){
+  const h = location.hash.slice(1);
+  if (!h || h === 'home') renderResults();
+  else if (h === 'settings') viewSettings();
+  else if (h === 'sets') viewSets();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastSync > 5 * 60 * 1000) refreshShared(); });
 const setById = id => state.sets.find(s => s.id === id);
 
 /* ============================================================
@@ -375,7 +437,7 @@ function firstLyric(b){ return (plain(b).split('\n').map(x => x.trim()).find(x =
 function searchSongs(q, tag){
   const nq = norm(q).trim(), terms = nq.split(/\s+/).filter(Boolean);
   let res = [];
-  for (const s of state.songs){
+  for (const s of allSongs()){
     if (tag && !(s.tags || []).includes(tag)) continue;
     if (!terms.length){ res.push([0, s]); continue; }
     const t = norm(s.title), ly = norm(plain(s.body)).replace(/\s+/g, ' '), meta = norm((s.tags || []).join(' ') + ' ' + (s.author || ''));
@@ -504,7 +566,7 @@ function route(){
 
 /* ---------- Home: elenco + ricerca ---------- */
 function viewHome(){
-  const tags = [...new Set(state.songs.flatMap(s => s.tags || []))]
+  const tags = [...new Set(allSongs().flatMap(s => s.tags || []))]
     .sort((x, y) => (MOMENTI.indexOf(x) + 1 || 99) - (MOMENTI.indexOf(y) + 1 || 99) || x.localeCompare(y, 'it'));
   app.innerHTML = header('Canti', '', '<button class="ib txt" data-act="new">＋ Nuovo</button>') +
     '<div class="search"><input id="q" type="search" placeholder="Cerca titolo, numero o parole del testo…" autocomplete="off" value="' + esc(homeQ) + '">' +
@@ -517,13 +579,17 @@ function viewHome(){
 }
 function songItem(s, act){
   return '<li class="item" data-act="' + (act || 'open') + '" data-id="' + s.id + '"><div class="num">' + esc(s.num || '♪') + '</div>' +
-    '<div class="bd"><div class="t">' + esc(s.title || 'Senza titolo') + '</div><div class="s">' + esc(firstLyric(s.body)) + '</div></div>' +
+    '<div class="bd"><div class="t">' + esc(s.title || 'Senza titolo') + originBadge(s.id) + '</div><div class="s">' + esc(firstLyric(s.body)) + '</div></div>' +
     '<div class="k">' + esc(fmtChord(s.key || firstChord(s.body), 0, state.prefs.notation)) + '</div></li>';
+}
+function originBadge(id){
+  const o = origin(id);
+  return o === 'comune' ? '' : ' <span class="badge">' + (o === 'personale' ? 'mio' : 'modificato') + '</span>';
 }
 function renderResults(){
   const r = searchSongs(homeQ, homeTag), el = document.getElementById('res');
   el.innerHTML = r.length ? r.map(s => songItem(s)).join('')
-    : '<div class="empty">' + (state.songs.length ? 'Nessun canto trovato.' : 'Nessun canto. Aggiungine uno con “＋ Nuovo” o con “Scansiona”.') + '</div>';
+    : '<div class="empty">' + (allSongs().length ? 'Nessun canto trovato.' : 'Nessun canto. Aggiungine uno con “＋ Nuovo” o con “Scansiona”.') + '</div>';
 }
 
 /* ---------- Visualizzazione canto ---------- */
@@ -542,7 +608,7 @@ function viewSong(id, setId, idx){
   }
   cur = { song, set, idx, item };
   const p = state.prefs;
-  const shift = item ? (item.shift || 0) : (song.shift || 0);
+  const shift = item ? (item.shift || 0) : getShift(song.id);
   const key = song.key || firstChord(song.body);
   const keyTxt = key ? fmtChord(key, shift, p.notation) : '—';
   const ntLbl = { orig:'Notazione', it:'Do Re Mi', en:'C D E' }[p.notation];
@@ -560,7 +626,7 @@ function viewSong(id, setId, idx){
       (set ? '' : '<button class="tb" data-act="addset">＋ Scaletta</button>') +
     '</div>' +
     '<article class="sheet' + (p.chords ? '' : ' hidech') + (set ? ' withbar' : '') + '" id="sheet" style="font-size:' + p.fs + 'px">' +
-      ((song.num || song.author || (song.tags || []).length) ? '<p class="meta">' + esc([song.num ? 'n. ' + song.num : '', song.author, (song.tags || []).length ? 'Adatto per: ' + song.tags.join(', ') : ''].filter(Boolean).join(' · ')) + '</p>' : '') +
+      ((song.num || song.author || (song.tags || []).length || origin(song.id) !== 'comune') ? '<p class="meta">' + esc([song.num ? 'n. ' + song.num : '', song.author, (song.tags || []).length ? 'Adatto per: ' + song.tags.join(', ') : '', { personale:'Canto personale', modificato:'Modificato da te' }[origin(song.id)] || ''].filter(Boolean).join(' · ')) + '</p>' : '') +
       renderBody(song.body, shift, p.notation) + '</article>' +
     (set ? '<div class="setbar"><button class="btn sec" data-act="prev"' + (idx === 0 ? ' disabled style="opacity:.4"' : '') + '>‹</button>' +
       '<div class="mid"><b>' + esc(item.moment || set.name) + '</b>' + (idx + 1) + ' di ' + set.items.length +
@@ -599,6 +665,7 @@ function viewEdit(id){
     '<div class="wrap">' +
     (fromScan ? '<div class="banner"><b>Testo riconosciuto dalla foto.</b> Controllalo e correggi gli errori prima di salvare: l’OCR può sbagliare soprattutto gli accordi.</div>' +
       (draft.img ? '<details class="photo"><summary>Mostra la foto originale</summary><img src="' + draft.img + '" alt="Foto scansionata"></details>' : '') : '') +
+    (!isNew && origin(s.id) !== 'personale' ? '<div class="banner">Questo canto fa parte dell’<b>archivio comune</b> del coro. Le modifiche che salvi restano solo sul tuo telefono; per cambiarlo per tutti avvisa chi gestisce l’archivio.</div>' : '') +
     '<label class="f"><span>Titolo</span><input id="e_title" value="' + esc(s.title) + '" placeholder="Es. Luce del mattino"></label>' +
     '<div class="row"><label class="f"><span>Numero</span><input id="e_num" value="' + esc(s.num) + '" inputmode="numeric" placeholder="—"></label>' +
     '<label class="f"><span>Tonalità</span><input id="e_key" value="' + esc(s.key) + '" placeholder="Es. Re o D"></label></div>' +
@@ -613,7 +680,8 @@ function viewEdit(id){
     'Righe speciali: <code>{c: Strofa}</code> per un’etichetta, <code>{soc}</code> … <code>{eoc}</code> per il ritornello. ' +
     'Se hai incollato un testo con gli accordi sulla riga sopra, premi “Converti”. Puoi scrivere gli accordi in italiano (Do, Re-, Sib) o in inglese (C, Dm, Bb).</p>' +
     '<div id="pv"></div>' +
-    (isNew ? '' : '<div class="btns" style="margin-top:24px"><button class="btn dng" data-act="delsong">Elimina canto</button></div>') +
+    (isNew ? '' : origin(s.id) === 'personale' ? '<div class="btns" style="margin-top:24px"><button class="btn dng" data-act="delsong">Elimina canto</button></div>'
+      : origin(s.id) === 'modificato' ? '<div class="btns" style="margin-top:24px"><button class="btn dng" data-act="revertsong">Torna alla versione comune</button></div>' : '') +
     '</div>';
   draft = null;
 }
@@ -852,23 +920,44 @@ function viewScan(){
 function viewSettings(){
   const p = state.prefs;
   const opt = (v, l, curv) => '<option value="' + v + '"' + (v === curv ? ' selected' : '') + '>' + l + '</option>';
+  const nPers = state.songs.filter(x => !isShared(x.id)).length;
   let used = 0; try { used = (localStorage.getItem(KEY) || '').length; } catch(e) {}
   app.innerHTML = header('Opzioni') + '<div class="wrap">' +
     '<div class="card"><h2>Aspetto</h2>' +
     '<label class="f"><span>Tema</span><select id="o_theme">' + opt('auto', 'Automatico (come il telefono)', p.theme) + opt('light', 'Chiaro', p.theme) + opt('dark', 'Scuro', p.theme) + '</select></label>' +
     '<label class="f"><span>Notazione accordi</span><select id="o_nt">' + opt('orig', 'Come sono scritti', p.notation) + opt('it', 'Italiana (Do Re Mi)', p.notation) + opt('en', 'Anglosassone (C D E)', p.notation) + '</select></label></div>' +
+    '<div class="card"><h2>Archivio comune del coro</h2><p class="hint" style="margin-top:0">' + state.shared.songs.length + ' canti comuni' +
+      (state.shared.updated ? ', aggiornato al ' + esc(fmtDate(state.shared.updated)) : '') + ' · ' + nPers + ' canti personali · ' + state.sets.length + ' scalette · ' + Math.round(used / 1024) + ' KB usati</p>' +
+    '<p class="hint">L’app scarica l’archivio comune ogni volta che la apri con internet. I canti che aggiungi tu (segnati “mio”) restano solo su questo telefono.</p>' +
+    '<div class="btns"><button class="btn sec" data-act="sync">↻ Aggiorna ora</button></div>' +
+    '<details><summary style="font-weight:600;cursor:pointer">Per chi gestisce l’archivio</summary>' +
+    '<ol class="hint" style="padding-left:18px">' +
+    '<li>Aggiungi o correggi i canti in questa app (anche con la scansione).</li>' +
+    '<li>Premi <b>Esporta archivio comune</b>: ottieni il file <code>canti.json</code> con tutti i canti che vedi, compresi i tuoi personali e le tue modifiche.</li>' +
+    '<li>Su GitHub apri la cartella <code>canti</code> del progetto, scegli <b>Add file → Upload files</b>, carica <code>canti.json</code> sostituendo quello vecchio e conferma con <b>Commit changes</b>.</li>' +
+    '<li>In un paio di minuti tutti i telefoni ricevono i canti nuovi alla prossima apertura.</li></ol>' +
+    '<div class="btns"><button class="btn" data-act="exportshared">⬇︎ Esporta archivio comune</button></div></details></div>' +
     '<div class="card"><h2>Backup e condivisione</h2>' +
-    '<p class="hint" style="margin-top:0">I canti sono salvati solo su questo telefono. Esporta un backup ogni tanto, e usa lo stesso file per passare i canti agli altri del coro.</p>' +
+    '<p class="hint" style="margin-top:0">I tuoi canti personali, le modifiche, le scalette e le tonalità scelte sono salvati solo su questo telefono. Esporta un backup ogni tanto; puoi usare lo stesso file per passare i tuoi canti a chi gestisce l’archivio comune.</p>' +
     '<div class="btns"><button class="btn" data-act="export">⬇︎ Esporta backup</button>' +
     '<label class="btn sec">⬆︎ Importa<input id="imp" type="file" accept=".json,.cho,.chopro,.crd,.pro,.txt,application/json,text/plain" multiple hidden></label></div>' +
     '<p class="hint">Importa un backup <code>.json</code> oppure file ChordPro/testo (<code>.cho</code>, <code>.txt</code>): un canto per file.</p></div>' +
-    '<div class="card"><h2>Archivio</h2><p class="hint" style="margin-top:0">' + state.songs.length + ' canti, ' + state.sets.length + ' scalette · ' + Math.round(used / 1024) + ' KB usati</p>' +
-    '<div class="btns"><button class="btn sec" data-act="seed">Aggiungi i canti di esempio</button></div></div>' +
     '<p class="hint">Diritti d’autore: molti canti liturgici sono protetti. Usa l’app per il coro e non pubblicare i testi online.</p></div>';
   document.getElementById('o_theme').addEventListener('change', e => { p.theme = e.target.value; save(); applyTheme(); });
   document.getElementById('o_nt').addEventListener('change', e => { p.notation = e.target.value; save(); });
   const imp = document.getElementById('imp');
   imp.addEventListener('change', async () => { const f = [...imp.files]; imp.value = ''; await importFiles(f); viewSettings(); });
+}
+// sul telefono usa il menu Condividi (salva su File/Drive, invia…), altrimenti scarica il file
+function saveFile(name, text){
+  try {
+    const f = new File([text], name, { type:'application/json' });
+    if (/Android|iPhone|iPad/i.test(navigator.userAgent) && navigator.canShare && navigator.canShare({ files:[f] })){
+      navigator.share({ files:[f], title:name }).catch(() => {});
+      return;
+    }
+  } catch(e) {}
+  download(name, text);
 }
 function download(name, text){
   const a = document.createElement('a');
@@ -903,6 +992,7 @@ async function importFiles(files){
         if (i >= 0) state.sets[i] = s; else state.sets.push(Object.assign({ id:uid() }, s));
         nl++;
       }
+      if (!Array.isArray(data) && data.shifts && typeof data.shifts === 'object') Object.assign(state.shifts, data.shifts);
     } else { state.songs.push(songFromText(text, f.name)); ns++; }
   }
   save();
@@ -927,10 +1017,10 @@ const ACT = {
   tr: el => {
     const d = +el.dataset.d;
     if (cur.item){ cur.item.shift = (((cur.item.shift || 0) + d + 18) % 12) - 6; }
-    else { cur.song.shift = (((cur.song.shift || 0) + d + 18) % 12) - 6; }
+    else { state.shifts[cur.song.id] = ((getShift(cur.song.id) + d + 18) % 12) - 6; }
     save(); rerenderSong();
   },
-  tr0: () => { if (cur.item) cur.item.shift = 0; else cur.song.shift = 0; save(); rerenderSong(); },
+  tr0: () => { if (cur.item) cur.item.shift = 0; else delete state.shifts[cur.song.id]; save(); rerenderSong(); },
   fs: el => { state.prefs.fs = Math.max(12, Math.min(40, state.prefs.fs + (+el.dataset.d) * 2)); save(); document.getElementById('sheet').style.fontSize = state.prefs.fs + 'px'; asCheckFits(); },
   as: () => { if (asOn) asStop(); else asStart(); },
   asp: el => { state.prefs.speed = Math.max(1, Math.min(10, state.prefs.speed + (+el.dataset.d))); save(); const v = document.getElementById('asv'); if (v) v.textContent = state.prefs.speed; },
@@ -946,7 +1036,7 @@ const ACT = {
     m.querySelector('.list').addEventListener('click', e => {
       const li = e.target.closest('[data-sid]'); if (!li) return;
       const set = li.dataset.sid === '__new' ? newSet() : setById(li.dataset.sid);
-      addToSet(set, song, song.shift || 0); closeModal();
+      addToSet(set, song, getShift(song.id)); closeModal();
       toast('Aggiunto a “' + set.name + '”');
     });
   },
@@ -955,14 +1045,14 @@ const ACT = {
     if (!f.title){ toast('Inserisci il titolo'); document.getElementById('e_title').focus(); return; }
     if (!f.key) f.key = firstChord(f.body);
     let s;
-    if (cur.editId){ s = songById(cur.editId); Object.assign(s, f); }
-    else { s = Object.assign({ id:uid() }, f); state.songs.push(s); }
+    if (cur.editId && localById(cur.editId)){ s = localById(cur.editId); Object.assign(s, f); }
+    else { s = Object.assign({ id: cur.editId || uid() }, f); state.songs.push(s); }   // un canto comune modificato diventa una copia personale con lo stesso id
     s.updated = Date.now();
     if (save()) { toast('Salvato'); location.replace('#song-' + s.id); }
   },
   delsong: () => {
-    const s = songById(cur.editId);
-    if (!s) return;
+    const s = localById(cur.editId);
+    if (!s || isShared(s.id)) return;
     askConfirm('Eliminare “' + s.title + '”? L’operazione non si può annullare.', 'Elimina canto', () => {
       state.songs = state.songs.filter(x => x.id !== s.id);
       for (const st of state.sets) st.items = st.items.filter(i => i.songId !== s.id);
@@ -980,6 +1070,12 @@ const ACT = {
     pv.innerHTML = '<div class="card"><h2>Anteprima</h2><div class="sheet" style="padding:0;font-size:' + state.prefs.fs + 'px">' + renderBody(f.body, 0, state.prefs.notation) + '</div></div>';
     pv.scrollIntoView({ behavior:'smooth' });
   },
+  revertsong: () => {
+    const id = cur.editId;
+    askConfirm('Eliminare le tue modifiche e tornare alla versione comune?', 'Torna alla versione comune', () => {
+      state.songs = state.songs.filter(x => x.id !== id); save(); toast('Ripristinata la versione comune'); location.replace('#song-' + id);
+    });
+  },
   newset: () => { const s = newSet(); location.hash = '#set-' + s.id; },
   openset: el => { location.hash = '#set-' + el.dataset.id; },
   play: el => { const s = cur.set; if (!s.items.length){ toast('Aggiungi prima qualche canto'); return; } location.hash = '#play-' + s.id + '-' + (+el.dataset.i || 0); },
@@ -989,7 +1085,7 @@ const ACT = {
     [s.items[i], s.items[j]] = [s.items[j], s.items[i]]; save(); viewSet(s.id);
   },
   rmitem: el => { cur.set.items.splice(+el.dataset.i, 1); save(); viewSet(cur.set.id); },
-  additem: () => { const s = cur.set; pickSong(song => { addToSet(s, song, song.shift || 0); viewSet(s.id); }); },
+  additem: () => { const s = cur.set; pickSong(song => { addToSet(s, song, getShift(song.id)); viewSet(s.id); }); },
   delset: () => { const st = cur.set; askConfirm('Eliminare la scaletta “' + st.name + '”?', 'Elimina scaletta', () => { state.sets = state.sets.filter(x => x !== st); save(); location.hash = '#sets'; }); },
   shareset: () => {
     const s = cur.set;
@@ -998,8 +1094,9 @@ const ACT = {
       return (it.moment ? it.moment + ': ' : (i + 1) + '. ') + so.title + (so.num ? ' (n. ' + so.num + ')' : '') + (k ? ' – ' + k : ''); }).filter(Boolean).join('\n');
     shareText(txt, s.name);
   },
-  export: () => download('canti-backup-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app:'canti', version:1, exported:new Date().toISOString(), songs:state.songs, sets:state.sets }, null, 1)),
-  seed: () => { let n = 0; for (const s of SEED) if (!songById(s.id)){ state.songs.push({ ...s, tags:[...s.tags] }); n++; } save(); toast(n ? 'Aggiunti ' + n + ' canti di esempio' : 'I canti di esempio ci sono già'); viewSettings(); }
+  export: () => saveFile('canti-backup-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify({ app:'canti', version:1, exported:new Date().toISOString(), songs:state.songs, sets:state.sets, shifts:state.shifts }, null, 1)),
+  sync: () => refreshShared(true),
+  exportshared: () => saveFile('canti.json', JSON.stringify({ app:'canti', updated:new Date().toISOString().slice(0, 10), songs:allSongs().map(cleanSong) }, null, 1))
 };
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
@@ -1014,6 +1111,7 @@ document.addEventListener('click', e => {
 applyTheme();
 window.addEventListener('hashchange', route);
 route();
+refreshShared();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }

@@ -1,0 +1,39 @@
+{
+ "app": "canti",
+ "updated": "2026-12-04",
+ "songs": [
+  {
+   "id": "es1",
+   "num": "1",
+   "title": "Luce del mattino",
+   "author": "Esempio",
+   "key": "Re",
+   "tags": [
+    "Ingresso"
+   ],
+   "body": "{c: Strofa}\n[Re]Si apre il [La]cielo sui nostri [Sim]tetti,\n[Sol]suona a [Re]festa la [La]campana;\n[Re]lascia per [La]strada i tuoi pen[Sim]sieri,\n[Sol]entra con [La]noi, la [Re]porta è aperta.\n\n{soc}\n[Sol]Luce del mat[Re]tino, [La]canto nuo[Sim]vo,\n[Sol]siamo un solo [Re]popolo in cam[La]mino. [La7]\n{eoc}"
+  },
+  {
+   "id": "es2",
+   "num": "2",
+   "title": "Pane condiviso",
+   "author": "Esempio",
+   "key": "G",
+   "tags": [
+    "Comunione"
+   ],
+   "body": "{c: Strofa}\n[G]Poco pane [Em]sulla tavola,\n[C]poche mani [D]che lo spezzano,\n[G]ma diventa [Em]festa grande\n[C]quando passa [D]di mano in [G]mano.\n\n{soc}\n[C]Pane condi[D]viso, [Bm]vino della [Em]gioia,\n[Am]resta con noi, [D7]resta con [G]noi.\n{eoc}"
+  },
+  {
+   "id": "es3",
+   "num": "3",
+   "title": "Andate in pace",
+   "author": "Esempio",
+   "key": "Do",
+   "tags": [
+    "Finale"
+   ],
+   "body": "[Do] [Sol] [Lam] [Fa]\n\n[Do]Andate in [Sol]pace, la strada è [Lam]lunga,\n[Fa]ma il passo è [Do]leggero se [Sol]siamo insieme;\n[Do]andate e rac[Sol]contate a chi a[Lam]spetta\n[Fa]che il giorno è [Sol]nuovo e la [Do]notte è finita."
+  }
+ ]
+}

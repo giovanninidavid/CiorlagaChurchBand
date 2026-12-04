@@ -1,8 +1,8 @@
 // Service worker: rende l'app utilizzabile offline.
 // Per pubblicare un aggiornamento cambia il numero di versione.
-const VERSION = 'canti-v1';
+const VERSION = 'canti-v2';
 const RUNTIME = 'canti-runtime-v1';
-const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CORE = ['./', './index.html', './canti.json', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));
@@ -20,6 +20,18 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+
+  // Archivio comune: prima la rete (per avere i canti nuovi), la copia salvata se offline.
+  if (url.origin === self.location.origin && url.pathname.endsWith('/canti.json')) {
+    e.respondWith(
+      caches.open(VERSION).then((cache) =>
+        fetch(req, { cache: 'no-store' })
+          .then((res) => { if (res.ok) cache.put('./canti.json', res.clone()); return res; })
+          .catch(() => cache.match('./canti.json'))
+      )
+    );
+    return;
+  }
 
   if (url.origin === self.location.origin) {
     // Stale-while-revalidate: risponde subito dalla cache e aggiorna in background.
