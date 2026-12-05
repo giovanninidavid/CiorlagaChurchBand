@@ -178,7 +178,7 @@ code{background:var(--surface2);padding:1px 5px;border-radius:5px;font-size:.9em
   <a href="#home" data-n="home"><span>♫</span>Canti</a>
   <a href="#sets" data-n="sets"><span>☰</span>Scalette</a>
   <a href="#scan" data-n="scan"><span>📷</span>Scansiona</a>
-  <a href="#settings" data-n="settings"><span>⚙︎</span>Opzioni</a>
+  <a href="#opzioni" data-n="settings"><span>⚙︎</span>Opzioni</a>
 </nav>
 
 <script>
@@ -305,7 +305,7 @@ async function refreshShared(manual){
 function refreshCurrentView(){
   const h = location.hash.slice(1);
   if (!h || h === 'home') renderResults();
-  else if (h === 'settings') viewSettings();
+  else if (h === 'opzioni') viewSettings();
   else if (h === 'sets') viewSets();
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastSync > 5 * 60 * 1000) refreshShared(); });
@@ -583,7 +583,7 @@ function route(){
   else if (a === 'sets') { viewSets(); nav = 'sets'; }
   else if (a === 'set') { viewSet(b); nav = 'sets'; }
   else if (a === 'scan') { viewScan(); nav = 'scan'; }
-  else if (a === 'settings') { viewSettings(); nav = 'settings'; }
+  else if (a === 'opzioni') { viewSettings(); nav = 'settings'; }
   else if (a === 'merge') { viewMerge(); nav = 'settings'; }
   else viewHome();
   document.querySelectorAll('#nav a').forEach(x => x.classList.toggle('on', x.dataset.n === nav));
