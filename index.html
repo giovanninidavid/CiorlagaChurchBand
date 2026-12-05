@@ -85,6 +85,14 @@ pre.diff .add{color:var(--ok);font-weight:600}
 pre.diff .rem{color:var(--danger)}
 h2.mt{font-size:16px;margin:18px 0 8px}
 .cnt{font-size:13px;color:var(--muted);font-weight:600}
+.rmq{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);margin-bottom:8px}
+.rmlist{max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.rmrow{display:flex;align-items:center;gap:10px;padding:9px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.rmrow:last-child{border-bottom:0}
+.rmrow input{width:20px;height:20px;accent-color:var(--danger);flex:none}
+.rmrow .num{min-width:26px;font-size:13px;color:var(--muted);font-weight:700;text-align:center}
+.rmrow .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rmrow:has(input:checked) .t{text-decoration:line-through;color:var(--danger)}
 .badge{display:inline-block;vertical-align:middle;font-size:11px;font-weight:600;color:var(--accent);border:1px solid var(--accent);border-radius:999px;padding:0 7px;margin-left:4px}
 .item .k{font-weight:700;color:var(--chord);font-size:14px}
 .empty{text-align:center;color:var(--muted);padding:40px 16px}
@@ -281,7 +289,8 @@ async function refreshShared(manual){
     const songs = (Array.isArray(data) ? data : data.songs || []).filter(x => x && typeof x.body === 'string').map(cleanSong);
     if (!songs.length) throw new Error('archivio vuoto');
     const changed = JSON.stringify(songs) !== JSON.stringify(state.shared.songs);
-    state.shared = { updated: String(data.updated || ''), songs };
+    const bk = data.backup && Array.isArray(data.backup.songs) ? { date:String(data.backup.date || ''), songs:data.backup.songs.filter(x => x && typeof x.body === 'string').map(cleanSong) } : null;
+    state.shared = { updated: String(data.updated || ''), songs, backup: bk };
     // le copie personali identiche alla versione comune non servono più
     const byId = new Map(songs.map(x => [x.id, x]));
     state.songs = state.songs.filter(x => !(byId.has(x.id) && sameSong(x, byId.get(x.id))));
@@ -984,7 +993,7 @@ function mergeClassify(){
       const it = { n:items.length, song, from:[src.from], kind: target ? 'mod' : 'new', target, key, byTitle: !!target && target.id !== song.id };
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(it);
-      it.on = groups.get(key).length === 1;   // in caso di più proposte per lo stesso canto, all'inizio è scelta la prima
+      it.on = groups.get(key).length === 1 && !(src.restore && it.kind === 'mod');   // più proposte per lo stesso canto: all'inizio è scelta la prima
       items.push(it);
     }
   }
@@ -1004,33 +1013,51 @@ async function mergeAddFiles(files){
 }
 function viewMerge(){
   if (!merge){
-    merge = { sources:[], items:[], same:0 };
+    merge = { sources:[], items:[], same:0, remove:new Set() };
     const mine = myProposals();
     if (mine.length) merge.sources.push({ from:'questo telefono', songs:mine });
     mergeClassify();
   }
-  const it = merge.items, nOn = it.filter(x => x.on).length;
+  const it = merge.items, bk = state.shared.backup;
   const card = x => '<div class="mi' + (x.on ? ' on' : '') + '"><label class="mh"><input type="checkbox" data-n="' + x.n + '"' + (x.on ? ' checked' : '') + '>' +
     '<span class="bd"><b>' + esc(x.song.title) + '</b><span class="s">da ' + esc(x.from.join(', ')) +
     (x.byTitle ? ' · stesso titolo di un canto già presente: lo sostituisce' : '') +
+    (x.target && merge.remove.has(x.target.id) ? ' · <b>questo canto è tra quelli da togliere</b>' : '') +
     (x.others ? ' · ' + (x.others === 1 ? 'c’è un’altra proposta' : 'ci sono altre ' + x.others + ' proposte') + ' per questo canto: scegline una' : '') + '</span></span></label>' +
     '<details><summary>' + (x.kind === 'mod' ? 'Vedi le differenze' : 'Vedi il canto') + '</summary>' +
     (x.kind === 'mod' ? diffHTML(x.target, x.song) : '<div class="sheet" style="padding:8px 0 0;font-size:15px">' + renderBody(x.song.body, 0, state.prefs.notation) + '</div>') + '</details></div>';
   const byKey = (x, y) => x.key.localeCompare(y.key) || x.n - y.n;   // proposte per lo stesso canto una sotto l'altra
   const nw = it.filter(x => x.kind === 'new').sort(byKey), md = it.filter(x => x.kind === 'mod').sort(byKey);
-  app.innerHTML = header('Aggiungi canti all’archivio', backBtn) + '<div class="wrap">' +
-    '<div class="card"><p class="hint" style="margin-top:0">Carica i file ricevuti dal coro (le “proposte”, ma anche backup o un altro <code>canti.json</code>). ' +
-    'Confronto ogni canto con l’archivio comune attuale (' + state.shared.songs.length + ' canti' + (state.shared.updated ? ', aggiornato al ' + esc(fmtDate(state.shared.updated)) : '') + '): scegli quelli da accettare e crea il nuovo archivio.</p>' +
+  const archive = [...state.shared.songs].sort(numCmp);
+  app.innerHTML = header('Gestione dell’archivio', backBtn) + '<div class="wrap">' +
+    '<div class="card"><h2>Aggiungi canti</h2><p class="hint" style="margin-top:0">Carica i file ricevuti dal coro (le “proposte”, ma anche backup o un altro <code>canti.json</code>). ' +
+    'Confronto ogni canto con l’archivio comune attuale (' + state.shared.songs.length + ' canti' + (state.shared.updated ? ', aggiornato al ' + esc(fmtDate(state.shared.updated)) : '') + '): scegli quelli da accettare.</p>' +
     '<div class="btns"><label class="btn">＋ Carica file ricevuti<input id="mfiles" type="file" accept=".json,application/json" multiple hidden></label></div>' +
-    (merge.sources.length ? '<p class="hint">File caricati: ' + merge.sources.map(s => esc(s.from) + ' (' + s.songs.length + ')').join(' · ') + '</p>' : '') + '</div>' +
+    (merge.sources.length ? '<p class="hint">Caricati: ' + merge.sources.map(s => esc(s.from) + ' (' + s.songs.length + ')').join(' · ') + '</p>' : '') + '</div>' +
     (nw.length ? '<h2 class="mt">Canti nuovi <span class="cnt">' + nw.length + '</span></h2>' + nw.map(card).join('') : '') +
     (md.length ? '<h2 class="mt">Canti modificati <span class="cnt">' + md.length + '</span></h2>' + md.map(card).join('') : '') +
     (merge.same ? '<p class="hint">Già presenti nell’archivio senza differenze (ignorati): ' + merge.same + '.</p>' : '') +
-    (!it.length ? '<div class="empty">' + (merge.sources.length ? 'Niente di nuovo da aggiungere.' : 'Carica i file che ti hanno mandato.') + '</div>' : '') +
-    '<div class="card" style="margin-top:16px"><h2>Crea il nuovo archivio</h2>' +
-    '<p class="hint" style="margin-top:0">Il file conterrà ' + (state.shared.songs.length + it.filter(x => x.on && x.kind === 'new').length) + ' canti. ' +
-    'Poi su GitHub apri il repository <b>CiorlagaChurchBand</b>, scegli <b>Add file → Upload files</b>, carica <code>canti.json</code> al posto del vecchio e premi <b>Commit changes</b>. In un paio di minuti tutti i telefoni lo ricevono.</p>' +
-    '<div class="btns"><button class="btn" data-act="mergemake"' + (nOn ? '' : ' disabled style="opacity:.5"') + '>⬇︎ Crea canti.json (' + nOn + ' cambiament' + (nOn === 1 ? 'o' : 'i') + ')</button></div></div></div>';
+    (!it.length && merge.sources.length ? '<p class="hint">Niente di nuovo da aggiungere dai file caricati.</p>' : '') +
+
+    '<div class="card" style="margin-top:16px"><h2>Togli canti dall’archivio</h2>' +
+    '<p class="hint" style="margin-top:0">Spunta i canti da eliminare per tutti. Prima di toglierli conservo una copia dell’archivio completo, che puoi recuperare qui sotto.</p>' +
+    '<input id="rmq" type="search" placeholder="Cerca nell’archivio…" class="rmq">' +
+    '<div class="rmlist" id="rmlist">' + archive.map(x => '<label class="rmrow" data-q="' + esc(norm(x.title + ' ' + (x.num || ''))) + '">' +
+      '<input type="checkbox" data-rm="' + esc(x.id) + '"' + (merge.remove.has(x.id) ? ' checked' : '') + '>' +
+      '<span class="num">' + esc(x.num || '♪') + '</span><span class="t">' + esc(x.title) + '</span></label>').join('') + '</div></div>' +
+
+    '<div class="card"><h2>Archivio di backup</h2>' +
+    (bk && bk.songs.length
+      ? '<p class="hint" style="margin-top:0">Copia dell’archivio prima dell’ultima cancellazione' + (bk.date ? ', del ' + esc(fmtDate(bk.date)) : '') + ': ' + bk.songs.length + ' canti.' +
+        (merge.restored ? ' <b>Caricata:</b> i canti che mancano oggi compaiono sopra tra i “Canti nuovi”.' : ' Recuperandola, i canti tolti ricompaiono sopra tra i “Canti nuovi”: scegli quali riportare e crea il nuovo archivio.') + '</p>' +
+        (merge.restored ? '' : '<div class="btns"><button class="btn sec" data-act="mergerestore">↺ Recupera archivio di backup</button></div>')
+      : '<p class="hint" style="margin-top:0">Non c’è ancora un backup: viene creato da solo la prima volta che togli dei canti.</p>') + '</div>' +
+
+    '<div class="card"><h2>Crea il nuovo archivio</h2>' +
+    '<p class="hint" style="margin-top:0" id="msum"></p>' +
+    '<p class="hint">Poi su GitHub apri il repository <b>CiorlagaChurchBand</b>, scegli <b>Add file → Upload files</b>, carica <code>canti.json</code> al posto del vecchio e premi <b>Commit changes</b>. In un paio di minuti tutti i telefoni lo ricevono.</p>' +
+    '<div class="btns"><button class="btn" data-act="mergemake" id="mmake"></button></div></div></div>';
+  mergeSummary();
   const inp = document.getElementById('mfiles');
   inp.addEventListener('change', () => { const f = [...inp.files]; inp.value = ''; mergeAddFiles(f); });
   app.querySelectorAll('.mi input[type=checkbox]').forEach(cb => cb.addEventListener('change', () => {
@@ -1039,16 +1066,55 @@ function viewMerge(){
     if (x.on) for (const o of merge.items) if (o !== x && o.key === x.key) o.on = false;   // una sola versione per canto
     const y = window.scrollY; viewMerge(); window.scrollTo(0, y);
   }));
+  app.querySelectorAll('input[data-rm]').forEach(cb => cb.addEventListener('change', () => {
+    if (cb.checked) merge.remove.add(cb.dataset.rm); else merge.remove.delete(cb.dataset.rm);
+    mergeSummary();
+  }));
+  const q = document.getElementById('rmq');
+  q.addEventListener('input', () => { const v = norm(q.value).trim(); app.querySelectorAll('.rmrow').forEach(r => { r.hidden = !!v && !r.dataset.q.includes(v); }); });
+}
+// conteggi e pulsante finale, aggiornati senza ridisegnare la pagina (così la ricerca non perde il cursore)
+function mergeSummary(){
+  const r = mergeResult(), b = document.getElementById('mmake'), m = document.getElementById('msum');
+  if (!b || !m) return;
+  const parts = [];
+  if (r.nNew) parts.push(r.nNew + ' nuov' + (r.nNew === 1 ? 'o' : 'i'));
+  if (r.nMod) parts.push(r.nMod + ' modificat' + (r.nMod === 1 ? 'o' : 'i'));
+  if (r.nRem) parts.push(r.nRem + ' tolt' + (r.nRem === 1 ? 'o' : 'i'));
+  m.innerHTML = (parts.length ? 'Cambiamenti: ' + parts.join(', ') + '. ' : 'Nessun cambiamento scelto. ') + 'Il nuovo archivio conterrà ' + r.songs.length + ' canti.' +
+    (r.nRem ? ' <b>Verrà salvato un backup dell’archivio attuale (' + state.shared.songs.length + ' canti).</b>' : '');
+  const n = r.nNew + r.nMod + r.nRem;
+  b.disabled = !n; b.style.opacity = n ? '' : '.5';
+  b.textContent = '⬇︎ Crea canti.json (' + n + ' cambiament' + (n === 1 ? 'o' : 'i') + ')';
+}
+function mergeResult(){
+  const on = merge.items.filter(x => x.on && !(x.target && merge.remove.has(x.target.id)));
+  const mods = new Map(on.filter(x => x.kind === 'mod').map(x => [x.target.id, x.song]));
+  const kept = state.shared.songs.filter(s => !merge.remove.has(s.id));
+  const songs = kept.map(s => mods.has(s.id) ? Object.assign(cleanSong(mods.get(s.id)), { id:s.id }) : cleanSong(s));
+  const ids = new Set(state.shared.songs.map(s => s.id));
+  const news = on.filter(x => x.kind === 'new');
+  for (const x of news){ const s = cleanSong(x.song); if (ids.has(s.id)) s.id = uid(); ids.add(s.id); songs.push(s); }
+  return { songs, nNew:news.length, nMod:mods.size, nRem:state.shared.songs.length - kept.length };
 }
 function mergeMake(){
-  const on = merge.items.filter(x => x.on);
-  if (!on.length) return;
-  const mods = new Map(on.filter(x => x.kind === 'mod').map(x => [x.target.id, x.song]));
-  const songs = state.shared.songs.map(s => mods.has(s.id) ? Object.assign(cleanSong(mods.get(s.id)), { id:s.id }) : cleanSong(s));
-  const ids = new Set(songs.map(s => s.id));
-  for (const x of on.filter(x => x.kind === 'new')){ const s = cleanSong(x.song); if (ids.has(s.id)) s.id = uid(); ids.add(s.id); songs.push(s); }
-  saveFile('canti.json', JSON.stringify({ app:'canti', updated:new Date().toISOString().slice(0, 10), songs }, null, 1));
-  toast('Creato canti.json con ' + songs.length + ' canti. Ora caricalo su GitHub.', 4500);
+  const r = mergeResult();
+  if (!(r.nNew + r.nMod + r.nRem)) return;
+  const today = new Date().toISOString().slice(0, 10);
+  // il backup è l'archivio com'era prima dell'ultima cancellazione; se oggi non si toglie nulla resta quello di prima
+  const backup = r.nRem ? { date:today, songs:state.shared.songs.map(cleanSong) } : state.shared.backup;
+  const data = { app:'canti', updated:today, songs:r.songs };
+  if (backup && backup.songs && backup.songs.length) data.backup = backup;
+  saveFile('canti.json', JSON.stringify(data, null, 1));
+  toast('Creato canti.json con ' + r.songs.length + ' canti' + (r.nRem ? ' (e il backup)' : '') + '. Ora caricalo su GitHub.', 4500);
+}
+function mergeRestore(){
+  const bk = state.shared.backup;
+  if (!bk || !bk.songs.length || merge.restored) return;
+  merge.sources.push({ from:'backup' + (bk.date ? ' del ' + fmtDate(bk.date) : ''), songs:bk.songs, restore:true });
+  merge.restored = true;
+  mergeClassify(); viewMerge();
+  const first = document.querySelector('.mi'); if (first) first.scrollIntoView({ behavior:'smooth', block:'center' });
 }
 
 /* ---------- Opzioni, backup ---------- */
@@ -1071,8 +1137,8 @@ function viewSettings(){
     '<div class="btns"><button class="btn" data-act="sendmine">📤 Invia i miei canti al coro (' + myProposals().length + ')</button></div>' +
     '<p class="hint">Ottieni un piccolo file con i tuoi canti nuovi e modificati: mandalo su WhatsApp o per email.</p></div>' +
     '<div class="card"><h2>Gestione dell’archivio</h2>' +
-    '<p class="hint" style="margin-top:0">Per chi aggiorna l’archivio comune: raccogli i file ricevuti, scegli i canti da accettare e crea il nuovo <code>canti.json</code> da caricare su GitHub.</p>' +
-    '<div class="btns"><a class="btn sec" href="#merge">Aggiungi canti all’archivio</a></div></div>' +
+    '<p class="hint" style="margin-top:0">Per chi aggiorna l’archivio comune: aggiungi i canti ricevuti, togli quelli che non servono più o recupera il backup, poi crea il nuovo <code>canti.json</code> da caricare su GitHub.</p>' +
+    '<div class="btns"><a class="btn sec" href="#merge">Gestisci l’archivio</a></div></div>' +
     '<div class="card"><h2>Backup e condivisione</h2>' +
     '<p class="hint" style="margin-top:0">I tuoi canti personali, le modifiche, le scalette e le tonalità scelte sono salvati solo su questo telefono. Esporta un backup ogni tanto, per non perderli se cambi telefono.</p>' +
     '<div class="btns"><button class="btn" data-act="export">⬇︎ Esporta backup</button>' +
@@ -1243,7 +1309,8 @@ const ACT = {
     const slug = norm(state.prefs.name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'canti';
     saveFile('proposta-' + slug + '-' + day + '.json', JSON.stringify({ app:'canti', type:'proposta', from:state.prefs.name, date:day, songs }, null, 1));
   },
-  mergemake: () => mergeMake()
+  mergemake: () => mergeMake(),
+  mergerestore: () => mergeRestore()
 };
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
