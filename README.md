@@ -1,4 +1,4 @@
-# Canti – canzoniere della messa
+# CiorlagaChurchBand – canzoniere della messa
 
 App web installabile (PWA) per Android e iOS con testi e accordi dei canti.
 Tutto è in `index.html`, senza dipendenze da installare.
@@ -13,14 +13,14 @@ Tutto è in `index.html`, senza dipendenze da installare.
 - **Backup** JSON (export/import) per salvare i dati e passarli agli altri del coro; import di file ChordPro `.cho`/`.txt`.
 
 ## Archivio comune del coro
-- I canti comuni sono nel file `canti.json` di questa cartella. L'app lo scarica a ogni apertura (con internet) e lo tiene per l'uso offline.
+- I canti comuni sono nel file `canti.json` nella cartella principale di questo repository. L'app lo scarica a ogni apertura (con internet) e lo tiene per l'uso offline.
 - Ognuno può aggiungere canti **personali** (segnati “mio”) o modificare un canto comune (“modificato”): restano solo sul suo telefono e si possono riportare alla versione comune.
 - **Proporre canti**: chiunque, in *Opzioni → Proponi i tuoi canti*, scrive il proprio nome e preme *Invia i miei canti al coro*. Ottiene un piccolo file (`proposta-nome-data.json`) con i suoi canti nuovi e modificati da mandare su WhatsApp o per email a chi gestisce l'archivio.
-- **Aggiornare l'archivio** (una sola persona): *Opzioni → Gestione dell'archivio → Aggiungi canti all'archivio*. Si caricano i file ricevuti (anche più insieme); l'app li confronta con l'archivio attuale e li divide in *canti nuovi* e *canti modificati* (con le differenze riga per riga). I canti già presenti e uguali vengono ignorati; se più persone propongono lo stesso canto si sceglie quale versione tenere. Le proposte fatte su questo telefono compaiono già nell'elenco. Poi *Crea canti.json* e lo si carica su GitHub in `canti/` con *Add file → Upload files*, sostituendo il vecchio, e *Commit changes*. Dopo un paio di minuti tutti lo ricevono.
+- **Aggiornare l'archivio** (una sola persona): *Opzioni → Gestione dell'archivio → Aggiungi canti all'archivio*. Si caricano i file ricevuti (anche più insieme); l'app li confronta con l'archivio attuale e li divide in *canti nuovi* e *canti modificati* (con le differenze riga per riga). I canti già presenti e uguali vengono ignorati; se più persone propongono lo stesso canto si sceglie quale versione tenere. Le proposte fatte su questo telefono compaiono già nell'elenco. Poi *Crea canti.json* e lo si carica su GitHub nella cartella principale del repository con *Add file → Upload files*, sostituendo il vecchio, e *Commit changes*. Dopo un paio di minuti tutti lo ricevono.
 
 ## Pubblicazione
-1. Su GitHub: *Settings → Pages* → pubblica dal branch scelto (cartella root).
-2. L'app sarà su `https://<utente>.github.io/pinescore/canti/`.
+1. Su GitHub: *Settings → Pages* → *Deploy from a branch* → `main`, cartella `/ (root)` → *Save*.
+2. L'app sarà su https://giovanninidavid.github.io/CiorlagaChurchBand/
 3. Dal telefono apri il link e scegli **Aggiungi a schermata Home** (Safari su iPhone: pulsante Condividi).
 
 Per pubblicare una nuova versione cambia `VERSION` in `sw.js`, così i telefoni scaricano l'aggiornamento.

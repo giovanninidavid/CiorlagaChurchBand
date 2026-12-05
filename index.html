@@ -1029,7 +1029,7 @@ function viewMerge(){
     (!it.length ? '<div class="empty">' + (merge.sources.length ? 'Niente di nuovo da aggiungere.' : 'Carica i file che ti hanno mandato.') + '</div>' : '') +
     '<div class="card" style="margin-top:16px"><h2>Crea il nuovo archivio</h2>' +
     '<p class="hint" style="margin-top:0">Il file conterrà ' + (state.shared.songs.length + it.filter(x => x.on && x.kind === 'new').length) + ' canti. ' +
-    'Poi su GitHub apri la cartella <code>canti</code>, scegli <b>Add file → Upload files</b>, carica <code>canti.json</code> al posto del vecchio e premi <b>Commit changes</b>. In un paio di minuti tutti i telefoni lo ricevono.</p>' +
+    'Poi su GitHub apri il repository <b>CiorlagaChurchBand</b>, scegli <b>Add file → Upload files</b>, carica <code>canti.json</code> al posto del vecchio e premi <b>Commit changes</b>. In un paio di minuti tutti i telefoni lo ricevono.</p>' +
     '<div class="btns"><button class="btn" data-act="mergemake"' + (nOn ? '' : ' disabled style="opacity:.5"') + '>⬇︎ Crea canti.json (' + nOn + ' cambiament' + (nOn === 1 ? 'o' : 'i') + ')</button></div></div></div>';
   const inp = document.getElementById('mfiles');
   inp.addEventListener('change', () => { const f = [...inp.files]; inp.value = ''; mergeAddFiles(f); });
