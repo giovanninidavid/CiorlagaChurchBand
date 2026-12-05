@@ -20,6 +20,14 @@ Tutto è in `index.html`, senza dipendenze da installare.
 - **Togliere canti**: nella stessa schermata, sezione *Togli canti dall'archivio*, si spuntano i canti da eliminare (c'è una ricerca). Creando il nuovo `canti.json`, l'app ci mette dentro anche un **backup**: l'archivio completo com'era prima dell'ultima cancellazione.
 - **Recuperare canti tolti**: sezione *Archivio di backup → Recupera archivio di backup*. I canti che mancano tornano nell'elenco dei *Canti nuovi*: si scelgono quelli da riportare e si crea di nuovo `canti.json`. Mantengono il loro identificativo, quindi ricompaiono anche nelle scalette in cui erano.
 
+## Archivio protetto da password
+- `canti.json` su GitHub è **cifrato** (AES-GCM con chiave derivata dalla password tramite PBKDF2-SHA256, 250.000 iterazioni): chi lo apre da internet vede solo caratteri illeggibili.
+- Ogni membro del coro inserisce la **password del coro** una volta sola (*Opzioni → Inserisci password*, oppure dal riquadro 🔒 nella pagina dei canti). Poi l'app scarica e aggiorna l'archivio da sola, anche per l'uso offline.
+- Chi gestisce l'archivio sceglie la password la prima volta che preme *Crea canti.json*; il file viene sempre creato cifrato.
+- **Cambiare password**: *Gestisci l'archivio → Cambia password*, poi *Crea canti.json* e caricalo. Fino al caricamento l'app usa ancora la vecchia; dopo, comunica la nuova al coro (chi ha la vecchia vede l'avviso 🔒 e la reinserisce).
+- **Non perdere la password**: senza, il `canti.json` su GitHub non si apre più. Il telefono di chi gestisce l'archivio ne conserva comunque una copia leggibile.
+- Il `canti.json` iniziale (con i tre canti di esempio) non è cifrato: lo diventa alla prima *Crea canti.json*.
+
 ## Pubblicazione
 1. Su GitHub: *Settings → Pages* → *Deploy from a branch* → `main`, cartella `/ (root)` → *Save*.
 2. L'app sarà su https://giovanninidavid.github.io/CiorlagaChurchBand/
@@ -37,4 +45,4 @@ Per pubblicare una nuova versione cambia `VERSION` in `sw.js`, così i telefoni 
 ```
 
 I canti personali, le modifiche e le scalette restano nel browser del telefono (localStorage): fai un backup ogni tanto.
-Molti canti liturgici sono protetti da diritto d'autore. Su GitHub Pages `canti.json` è leggibile da chiunque abbia il link: per i testi protetti valuta un archivio con accesso riservato (database condiviso con login).
+Molti canti liturgici sono protetti da diritto d'autore: l'archivio è cifrato proprio perché resti a uso interno del coro. Non pubblicare la password e non caricare su GitHub archivi non cifrati con testi protetti.

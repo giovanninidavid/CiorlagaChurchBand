@@ -279,13 +279,83 @@ const sameSong = (a, b) => ['num','title','author','key','body'].every(k => (a[k
 
 /* ---------- aggiornamento dell'archivio comune ---------- */
 let lastSync = 0, syncing = false;
+/* ---------- archivio protetto da password (AES-GCM, chiave da PBKDF2) ---------- */
+const PBKDF2_ITER = 250000;
+const te = new TextEncoder(), td = new TextDecoder();
+function toB64(u8){ let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
+const fromB64 = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+async function deriveKey(pass, salt, iter){
+  const base = await crypto.subtle.importKey('raw', te.encode(pass), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name:'PBKDF2', salt, iterations:iter, hash:'SHA-256' }, base, { name:'AES-GCM', length:256 }, false, ['encrypt', 'decrypt']);
+}
+async function encryptArchive(obj, pass){
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(pass, salt, PBKDF2_ITER);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name:'AES-GCM', iv }, key, te.encode(JSON.stringify(obj))));
+  return { app:'canti', enc:1, alg:'AES-GCM', kdf:'PBKDF2-SHA256', iter:PBKDF2_ITER, salt:toB64(salt), iv:toB64(iv), data:toB64(ct) };
+}
+async function decryptArchive(file, pass){
+  const key = await deriveKey(pass, fromB64(file.salt), file.iter || PBKDF2_ITER);
+  const pt = await crypto.subtle.decrypt({ name:'AES-GCM', iv:fromB64(file.iv) }, key, fromB64(file.data));
+  return JSON.parse(td.decode(pt));
+}
+// prova la password attuale e, se è appena stata cambiata, quella vecchia (finché non carichi il nuovo archivio)
+async function openArchive(file){
+  for (const pw of [state.prefs.pass, state.prefs.oldPass]){
+    if (!pw) continue;
+    try { const d = await decryptArchive(file, pw); if (pw === state.prefs.pass && state.prefs.oldPass){ delete state.prefs.oldPass; } return d; } catch(e) {}
+  }
+  return null;
+}
+let locked = false;   // l'archivio online è protetto e su questo telefono manca la password giusta
+function askPassword(mode, after){
+  const set = mode === 'set';
+  const m = modal(set ? 'Password del coro' : 'Archivio protetto', '<p class="hint" style="margin-top:0">' +
+    (set ? 'Scegli la password con cui proteggere l’archivio comune. Dalla solo ai membri del coro e conservala: senza, l’archivio su GitHub non si può più aprire.'
+         : 'I canti del coro sono protetti. Inserisci la password del coro (te la dà chi gestisce l’archivio): serve una sola volta su questo telefono.') + '</p>' +
+    '<input id="pw1" type="password" autocomplete="' + (set ? 'new-password' : 'current-password') + '" placeholder="Password" style="width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:16px;margin-bottom:8px">' +
+    (set ? '<input id="pw2" type="password" autocomplete="new-password" placeholder="Ripeti la password" style="width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:16px;margin-bottom:8px">' : '') +
+    '<label class="hint" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="pwshow"> Mostra la password</label>' +
+    '<div class="btns"><button class="btn" id="pwok">' + (set ? 'Salva password' : 'Sblocca') + '</button><button class="btn sec" data-act="closemodal">Annulla</button></div>');
+  const p1 = m.querySelector('#pw1'), p2 = m.querySelector('#pw2');
+  m.querySelector('#pwshow').addEventListener('change', e => { p1.type = e.target.checked ? 'text' : 'password'; if (p2) p2.type = p1.type; });
+  setTimeout(() => p1.focus(), 50);
+  const ok = async () => {
+    const v = p1.value.trim();
+    if (set){
+      if (v.length < 6){ toast('Usa almeno 6 caratteri'); return; }
+      if (v !== p2.value.trim()){ toast('Le due password non coincidono'); return; }
+      if (state.prefs.pass && state.prefs.pass !== v) state.prefs.oldPass = state.prefs.pass;
+      state.prefs.pass = v; save(); closeModal(); toast('Password salvata'); if (after) after();
+      return;
+    }
+    if (!v){ toast('Scrivi la password'); return; }
+    state.prefs.pass = v; delete state.prefs.oldPass; save(); closeModal();
+    await refreshShared(true);
+    if (locked) askPassword('unlock', after); else if (after) after();
+  };
+  m.querySelector('#pwok').addEventListener('click', ok);
+  m.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
+}
+
 async function refreshShared(manual){
   if (syncing) return;
   syncing = true;
   try {
     const r = await fetch('canti.json', { cache:'no-store' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
-    const data = await r.json();
+    let data = await r.json();
+    if (data && data.enc){
+      const opened = await openArchive(data);
+      if (!opened){
+        const was = locked; locked = true;
+        if (manual) toast(state.prefs.pass ? 'Password errata: l’archivio non si apre' : 'L’archivio è protetto: serve la password del coro');
+        if (!was || manual) refreshCurrentView();
+        return;
+      }
+      data = opened;
+    }
+    if (locked){ locked = false; refreshCurrentView(); }
     const songs = (Array.isArray(data) ? data : data.songs || []).filter(x => x && typeof x.body === 'string').map(cleanSong);
     if (!songs.length) throw new Error('archivio vuoto');
     const changed = JSON.stringify(songs) !== JSON.stringify(state.shared.songs);
@@ -596,7 +666,7 @@ function viewHome(){
   app.innerHTML = header('Canti', '', '<button class="ib txt" data-act="new">＋ Nuovo</button>') +
     '<div class="search"><input id="q" type="search" placeholder="Cerca titolo, numero o parole del testo…" autocomplete="off" value="' + esc(homeQ) + '">' +
     '<div class="chips">' + ['', ...tags].map(t => '<button class="chip' + (t === homeTag ? ' on' : '') + '" data-act="tag" data-tag="' + esc(t) + '">' + (t ? esc(t) : 'Tutti') + '</button>').join('') + '</div></div>' +
-    '<div class="wrap" style="padding-top:4px"><ul class="list" id="res"></ul></div>';
+    '<div class="wrap" style="padding-top:4px"><div id="lockbox"></div><ul class="list" id="res"></ul></div>';
   const q = document.getElementById('q');
   q.addEventListener('input', () => { homeQ = q.value; renderResults(); });
   q.addEventListener('keydown', e => { if (e.key === 'Enter'){ const f = searchSongs(homeQ, homeTag)[0]; if (f) location.hash = '#song-' + f.id; } });
@@ -612,6 +682,10 @@ function originBadge(id){
   return o === 'comune' ? '' : ' <span class="badge">' + (o === 'personale' ? 'mio' : 'modificato') + '</span>';
 }
 function renderResults(){
+  const lb = document.getElementById('lockbox');
+  if (lb) lb.innerHTML = locked ? '<div class="banner">🔒 <b>I canti del coro sono protetti.</b> ' +
+    (state.prefs.pass ? 'La password salvata non è più valida: forse è stata cambiata.' : 'Inserisci la password del coro per vederli.') +
+    '<div class="btns" style="margin-bottom:0"><button class="btn" data-act="unlock">Inserisci la password</button></div></div>' : '';
   const r = searchSongs(homeQ, homeTag), el = document.getElementById('res');
   el.innerHTML = r.length ? r.map(s => songItem(s)).join('')
     : '<div class="empty">' + (allSongs().length ? 'Nessun canto trovato.' : 'Nessun canto. Aggiungine uno con “＋ Nuovo” o con “Scansiona”.') + '</div>';
@@ -1002,7 +1076,8 @@ function mergeClassify(){
 async function mergeAddFiles(files){
   for (const f of files){
     try {
-      const data = JSON.parse(await f.text());
+      let data = JSON.parse(await f.text());
+      if (data && data.enc){ data = await openArchive(data); if (!data){ toast('Non riesco ad aprire ' + f.name + ': è protetto con un’altra password'); continue; } }
       const songs = (Array.isArray(data) ? data : data.songs || []).filter(x => x && typeof x.body === 'string');
       if (!songs.length){ toast('Nessun canto in ' + f.name); continue; }
       merge.sources.push({ from: String(data.from || f.name.replace(/\.json$/i, '')), songs });
@@ -1054,6 +1129,8 @@ function viewMerge(){
 
     '<div class="card"><h2>Crea il nuovo archivio</h2>' +
     '<p class="hint" style="margin-top:0" id="msum"></p>' +
+    '<p class="hint">🔒 Il file viene protetto con la password del coro' + (state.prefs.pass ? ' salvata su questo telefono. <a href="#" data-act="setpass">Cambia password</a>' : ': te la chiedo quando lo crei.') +
+    (state.prefs.oldPass ? ' <b>Password cambiata:</b> finché non carichi il nuovo archivio, i telefoni usano ancora quella vecchia; dopo, comunica la nuova al coro.' : '') + '</p>' +
     '<p class="hint">Poi su GitHub apri il repository <b>CiorlagaChurchBand</b>, scegli <b>Add file → Upload files</b>, carica <code>canti.json</code> al posto del vecchio e premi <b>Commit changes</b>. In un paio di minuti tutti i telefoni lo ricevono.</p>' +
     '<div class="btns"><button class="btn" data-act="mergemake" id="mmake"></button></div></div></div>';
   mergeSummary();
@@ -1096,16 +1173,18 @@ function mergeResult(){
   for (const x of news){ const s = cleanSong(x.song); if (ids.has(s.id)) s.id = uid(); ids.add(s.id); songs.push(s); }
   return { songs, nNew:news.length, nMod:mods.size, nRem:state.shared.songs.length - kept.length };
 }
-function mergeMake(){
+async function mergeMake(){
   const r = mergeResult();
   if (!(r.nNew + r.nMod + r.nRem)) return;
+  if (!state.prefs.pass){ askPassword('set', mergeMake); return; }   // l'archivio si pubblica solo cifrato
   const today = new Date().toISOString().slice(0, 10);
   // il backup è l'archivio com'era prima dell'ultima cancellazione; se oggi non si toglie nulla resta quello di prima
   const backup = r.nRem ? { date:today, songs:state.shared.songs.map(cleanSong) } : state.shared.backup;
   const data = { app:'canti', updated:today, songs:r.songs };
   if (backup && backup.songs && backup.songs.length) data.backup = backup;
-  saveFile('canti.json', JSON.stringify(data, null, 1));
-  toast('Creato canti.json con ' + r.songs.length + ' canti' + (r.nRem ? ' (e il backup)' : '') + '. Ora caricalo su GitHub.', 4500);
+  saveFile('canti.json', JSON.stringify(await encryptArchive(data, state.prefs.pass)));
+  toast('Creato canti.json protetto con ' + r.songs.length + ' canti' + (r.nRem ? ' (e il backup)' : '') + '. Ora caricalo su GitHub.', 4500);
+  if (location.hash.slice(1) === 'merge'){ const y = window.scrollY; viewMerge(); window.scrollTo(0, y); }
 }
 function mergeRestore(){
   const bk = state.shared.backup;
@@ -1129,7 +1208,8 @@ function viewSettings(){
     '<div class="card"><h2>Archivio comune del coro</h2><p class="hint" style="margin-top:0">' + state.shared.songs.length + ' canti comuni' +
       (state.shared.updated ? ', aggiornato al ' + esc(fmtDate(state.shared.updated)) : '') + ' · ' + nPers + ' canti personali · ' + state.sets.length + ' scalette · ' + Math.round(used / 1024) + ' KB usati</p>' +
     '<p class="hint">L’app scarica l’archivio comune ogni volta che la apri con internet. I canti che aggiungi tu (segnati “mio”) restano solo su questo telefono.</p>' +
-    '<div class="btns"><button class="btn sec" data-act="sync">↻ Aggiorna ora</button></div></div>' +
+    '<p class="hint">🔒 Password del coro: <b>' + (state.prefs.pass ? (locked ? 'non valida' : 'salvata su questo telefono') : 'non inserita') + '</b></p>' +
+    '<div class="btns"><button class="btn sec" data-act="sync">↻ Aggiorna ora</button><button class="btn sec" data-act="unlock">' + (state.prefs.pass ? 'Cambia password' : 'Inserisci password') + '</button></div></div>' +
     '<div class="card"><h2>Proponi i tuoi canti</h2>' +
     '<p class="hint" style="margin-top:0">Hai aggiunto o corretto dei canti? Mandali a chi gestisce l’archivio: li controlla e li aggiunge per tutti.</p>' +
     '<label class="f"><span>Il tuo nome</span><input id="o_name" value="' + esc(p.name || '') + '" placeholder="Es. Marco (chitarra)" autocomplete="name"></label>' +
@@ -1310,6 +1390,8 @@ const ACT = {
     const slug = norm(state.prefs.name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'canti';
     saveFile('proposta-' + slug + '-' + day + '.json', JSON.stringify({ app:'canti', type:'proposta', from:state.prefs.name, date:day, songs }, null, 1));
   },
+  unlock: () => askPassword('unlock'),
+  setpass: () => askPassword('set', () => { if (location.hash.slice(1) === 'merge') viewMerge(); }),
   pastein: () => {
     const m = modal('Incolla canti ricevuti', '<p class="hint" style="margin-top:0">Incolla qui il testo ricevuto (quello creato con “Copia i miei canti”). I canti vengono aggiunti tra i tuoi, con l’etichetta “mio”.</p>' +
       '<textarea id="pastebox" style="width:100%;min-height:160px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:14px" placeholder="{&quot;app&quot;:&quot;canti&quot;,…"></textarea>' +
