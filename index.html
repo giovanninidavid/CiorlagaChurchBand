@@ -93,6 +93,13 @@ h2.mt{font-size:16px;margin:18px 0 8px}
 .rmrow .num{min-width:26px;font-size:13px;color:var(--muted);font-weight:700;text-align:center}
 .rmrow .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rmrow:has(input:checked) .t{text-decoration:line-through;color:var(--danger)}
+.sw{position:relative;overflow:hidden;border-radius:12px;margin-bottom:8px}
+.sw .item{margin:0;position:relative;touch-action:pan-y;transition:transform .2s ease;user-select:none;-webkit-user-select:none}
+.sw .trash{position:absolute;top:1px;right:1px;bottom:1px;width:110px;border-radius:0 11px 11px 0;padding-left:26px;border:0;background:var(--danger);color:#fff;font-size:24px}
+.toastx{display:flex;align-items:center;gap:14px;width:min(92vw,440px)}
+.toastx span{flex:1;min-width:0}
+.toastx button{border:0;background:transparent;color:var(--bg);text-decoration:underline;font-weight:700;font-size:15px;padding:4px 2px;white-space:nowrap}
+@media (prefers-reduced-motion: reduce){ .sw .item{transition:none} }
 .badge{display:inline-block;vertical-align:middle;font-size:11px;font-weight:600;color:var(--accent);border:1px solid var(--accent);border-radius:999px;padding:0 7px;margin-left:4px}
 .item .k{font-weight:700;color:var(--chord);font-size:14px}
 .empty{text-align:center;color:var(--muted);padding:40px 16px}
@@ -136,7 +143,7 @@ h2.mt{font-size:16px;margin:18px 0 8px}
 .row>*{flex:1;min-width:0}
 .adatto{flex-wrap:wrap;gap:8px}
 .adatto>*{flex:1 1 140px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:12px;padding:12px 16px;font-weight:600;background:var(--accent);color:var(--accent-ink);min-height:46px}
+.btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:12px;padding:12px 16px;font-weight:600;background:var(--accent);color:var(--accent-ink);min-height:46px}
 .btn.sec{background:var(--surface2);color:var(--text);border:1px solid var(--line)}
 .btn.dng{background:transparent;color:var(--danger);border:1px solid var(--danger)}
 .btn.full{width:100%}
@@ -244,6 +251,7 @@ function load(){
   s.sets = s.sets || [];
   s.prefs = Object.assign({ fs:19, theme:'auto', notation:'orig', chords:true, speed:4 }, s.prefs || {});
   s.shifts = s.shifts || {};
+  s.pendingRemove = Array.isArray(s.pendingRemove) ? s.pendingRemove : [];   // canti comuni da togliere al prossimo canti.json
   for (const x of s.songs) if (x.shift){ s.shifts[x.id] = x.shift; delete x.shift; }
   if (!s.shared || !Array.isArray(s.shared.songs)) {
     s.shared = { updated:'', songs: SEED.map(cleanSong) };   // usato finché non arriva canti.json
@@ -264,7 +272,8 @@ function save(){
 function allSongs(){
   if (_all) return _all;
   const local = new Map(state.songs.map(x => [x.id, x]));
-  const out = state.shared.songs.map(x => local.get(x.id) || x);
+  const gone = new Set(state.pendingRemove);
+  const out = state.shared.songs.filter(x => !gone.has(x.id)).map(x => local.get(x.id) || x);
   const sharedIds = new Set(state.shared.songs.map(x => x.id));
   for (const x of state.songs) if (!sharedIds.has(x.id)) out.push(x);
   return (_all = out);
@@ -361,6 +370,7 @@ async function refreshShared(manual){
     const changed = JSON.stringify(songs) !== JSON.stringify(state.shared.songs);
     const bk = data.backup && Array.isArray(data.backup.songs) ? { date:String(data.backup.date || ''), songs:data.backup.songs.filter(x => x && typeof x.body === 'string').map(cleanSong) } : null;
     state.shared = { updated: String(data.updated || ''), songs, backup: bk };
+    state.pendingRemove = state.pendingRemove.filter(id => songs.some(x => x.id === id));   // già tolti dall'archivio caricato
     // le copie personali identiche alla versione comune non servono più
     const byId = new Map(songs.map(x => [x.id, x]));
     state.songs = state.songs.filter(x => !(byId.has(x.id) && sameSong(x, byId.get(x.id))));
@@ -544,9 +554,11 @@ function searchSongs(q, tag){
     }
     if (ok || score >= 10) res.push([score, s]);
   }
-  res.sort((a, b) => b[0] - a[0] || numCmp(a[1], b[1]));
+  res.sort((a, b) => b[0] - a[0] || titleCmp(a[1], b[1]));
   return res.map(x => x[1]);
 }
+// ordine alfabetico del titolo, senza badare ad accenti e maiuscole ("È" con le E, "10" dopo "9")
+const titleCmp = (a, b) => norm(a.title).localeCompare(norm(b.title), 'it', { numeric:true }) || String(a.num).localeCompare(String(b.num), 'it', { numeric:true });
 function numCmp(a, b){
   const na = parseFloat(a.num), nb = parseFloat(b.num);
   if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
@@ -666,16 +678,53 @@ function viewHome(){
   app.innerHTML = header('Canti', '', '<button class="ib txt" data-act="new">＋ Nuovo</button>') +
     '<div class="search"><input id="q" type="search" placeholder="Cerca titolo, numero o parole del testo…" autocomplete="off" value="' + esc(homeQ) + '">' +
     '<div class="chips">' + ['', ...tags].map(t => '<button class="chip' + (t === homeTag ? ' on' : '') + '" data-act="tag" data-tag="' + esc(t) + '">' + (t ? esc(t) : 'Tutti') + '</button>').join('') + '</div></div>' +
-    '<div class="wrap" style="padding-top:4px"><div id="lockbox"></div><ul class="list" id="res"></ul></div>';
+    '<div class="wrap" style="padding-top:4px"><div id="lockbox"></div><div id="pendbox"></div><ul class="list" id="res"></ul></div>';
   const q = document.getElementById('q');
   q.addEventListener('input', () => { homeQ = q.value; renderResults(); });
   q.addEventListener('keydown', e => { if (e.key === 'Enter'){ const f = searchSongs(homeQ, homeTag)[0]; if (f) location.hash = '#song-' + f.id; } });
   renderResults();
 }
 function songItem(s, act){
-  return '<li class="item" data-act="' + (act || 'open') + '" data-id="' + s.id + '"><div class="num">' + esc(s.num || '♪') + '</div>' +
+  const inner = '<div class="num">' + esc(s.num || '♪') + '</div>' +
     '<div class="bd"><div class="t">' + esc(s.title || 'Senza titolo') + originBadge(s.id) + '</div><div class="s">' + esc(firstLyric(s.body)) + '</div></div>' +
-    '<div class="k">' + esc(fmtChord(s.key || firstChord(s.body), 0, state.prefs.notation)) + '</div></li>';
+    '<div class="k">' + esc(fmtChord(s.key || firstChord(s.body), 0, state.prefs.notation)) + '</div>';
+  if (!act && state.prefs.admin)   // chi gestisce l'archivio: striscia a sinistra per far comparire il cestino
+    return '<li class="sw" data-id="' + s.id + '"><button class="trash" data-act="swdel" data-id="' + s.id + '" aria-label="Elimina ' + esc(s.title) + '">🗑️</button>' +
+      '<div class="item" data-act="open" data-id="' + s.id + '">' + inner + '</div></li>';
+  return '<li class="item" data-act="' + (act || 'open') + '" data-id="' + s.id + '">' + inner + '</li>';
+}
+let swOpen = null, swJust = false;
+function swClose(li){ if (!li) return; li.classList.remove('open'); const it = li.querySelector('.item'); if (it) it.style.transform = ''; if (swOpen === li) swOpen = null; }
+function bindSwipe(root){
+  root.querySelectorAll('.sw').forEach(li => {
+    const it = li.querySelector('.item');
+    let x0 = null, y0 = 0, dx = 0, drag = false, base = 0;
+    it.addEventListener('pointerdown', e => { x0 = e.clientX; y0 = e.clientY; dx = 0; drag = false; base = li.classList.contains('open') ? -84 : 0; });
+    it.addEventListener('pointermove', e => {
+      if (x0 === null) return;
+      const mx = e.clientX - x0, my = e.clientY - y0;
+      if (!drag){
+        if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my)){ drag = true; it.style.transition = 'none'; try { it.setPointerCapture(e.pointerId); } catch(_) {} if (swOpen && swOpen !== li) swClose(swOpen); }
+        else if (Math.abs(my) > 10){ x0 = null; return; }
+      }
+      if (drag){ dx = Math.min(0, Math.max(-110, base + mx)); it.style.transform = 'translateX(' + dx + 'px)'; }
+    });
+    const end = () => {
+      if (x0 === null) return;
+      x0 = null; it.style.transition = '';
+      if (!drag) return;
+      swJust = true; setTimeout(() => { swJust = false; }, 80);
+      if (dx < -40){ li.classList.add('open'); it.style.transform = 'translateX(-84px)'; swOpen = li; } else swClose(li);
+    };
+    it.addEventListener('pointerup', end); it.addEventListener('pointercancel', end);
+  });
+}
+function toastAction(msg, label, fn, ms){
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = document.createElement('div'); t.className = 'toast toastx';
+  t.innerHTML = '<span>' + esc(msg) + '</span><button>' + esc(label) + '</button>';
+  t.querySelector('button').addEventListener('click', () => { t.remove(); fn(); });
+  document.body.appendChild(t); setTimeout(() => t.remove(), ms || 6000);
 }
 function originBadge(id){
   const o = origin(id);
@@ -686,9 +735,15 @@ function renderResults(){
   if (lb) lb.innerHTML = locked ? '<div class="banner">🔒 <b>I canti del coro sono protetti.</b> ' +
     (state.prefs.pass ? 'La password salvata non è più valida: forse è stata cambiata.' : 'Inserisci la password del coro per vederli.') +
     '<div class="btns" style="margin-bottom:0"><button class="btn" data-act="unlock">Inserisci la password</button></div></div>' : '';
+  const pb = document.getElementById('pendbox'), np = state.pendingRemove.length;
+  if (pb) pb.innerHTML = (state.prefs.admin && np ? '<div class="banner">🗑️ <b>' + np + (np === 1 ? ' canto da togliere' : ' canti da togliere') + '</b> dall’archivio comune. Per toglierl' + (np === 1 ? 'o' : 'i') + ' a tutti crea il nuovo <code>canti.json</code> e caricalo su GitHub.' +
+      '<div class="btns" style="margin-bottom:0"><a class="btn" href="#merge">Gestisci l’archivio</a><button class="btn sec" data-act="undopending">Annulla</button></div></div>' : '') +
+    (state.prefs.admin ? '<p class="hint" style="margin:0 0 8px">Striscia un canto verso sinistra per cancellarlo.</p>' : '');
   const r = searchSongs(homeQ, homeTag), el = document.getElementById('res');
+  swOpen = null;
   el.innerHTML = r.length ? r.map(s => songItem(s)).join('')
     : '<div class="empty">' + (allSongs().length ? 'Nessun canto trovato.' : 'Nessun canto. Aggiungine uno con “＋ Nuovo” o con “Scansiona”.') + '</div>';
+  bindSwipe(el);
 }
 
 /* ---------- Visualizzazione canto ---------- */
@@ -1087,7 +1142,7 @@ async function mergeAddFiles(files){
 }
 function viewMerge(){
   if (!merge){
-    merge = { sources:[], items:[], same:0, remove:new Set() };
+    merge = { sources:[], items:[], same:0, remove:new Set(state.pendingRemove) };
     const mine = myProposals();
     if (mine.length) merge.sources.push({ from:'questo telefono', songs:mine });
     mergeClassify();
@@ -1102,7 +1157,7 @@ function viewMerge(){
     (x.kind === 'mod' ? diffHTML(x.target, x.song) : '<div class="sheet" style="padding:8px 0 0;font-size:15px">' + renderBody(x.song.body, 0, state.prefs.notation) + '</div>') + '</details></div>';
   const byKey = (x, y) => x.key.localeCompare(y.key) || x.n - y.n;   // proposte per lo stesso canto una sotto l'altra
   const nw = it.filter(x => x.kind === 'new').sort(byKey), md = it.filter(x => x.kind === 'mod').sort(byKey);
-  const archive = [...state.shared.songs].sort(numCmp);
+  const archive = [...state.shared.songs].sort(titleCmp);
   app.innerHTML = header('Gestione dell’archivio', backBtn) + '<div class="wrap">' +
     '<div class="card"><h2>Aggiungi canti</h2><p class="hint" style="margin-top:0">Carica i file ricevuti dal coro (le “proposte”, ma anche backup o un altro <code>canti.json</code>). ' +
     'Confronto ogni canto con l’archivio comune attuale (' + state.shared.songs.length + ' canti' + (state.shared.updated ? ', aggiornato al ' + esc(fmtDate(state.shared.updated)) : '') + '): scegli quelli da accettare.</p>' +
@@ -1144,6 +1199,7 @@ function viewMerge(){
   }));
   app.querySelectorAll('input[data-rm]').forEach(cb => cb.addEventListener('change', () => {
     if (cb.checked) merge.remove.add(cb.dataset.rm); else merge.remove.delete(cb.dataset.rm);
+    state.pendingRemove = [...merge.remove]; save();
     mergeSummary();
   }));
   const q = document.getElementById('rmq');
@@ -1218,6 +1274,8 @@ function viewSettings(){
     '<p class="hint">“Invia” crea un piccolo file con i tuoi canti nuovi e modificati da mandare su WhatsApp o per email. “Copia” li mette negli appunti, da incollare in un messaggio.</p></div>' +
     '<div class="card"><h2>Gestione dell’archivio</h2>' +
     '<p class="hint" style="margin-top:0">Per chi aggiorna l’archivio comune: aggiungi i canti ricevuti, togli quelli che non servono più o recupera il backup, poi crea il nuovo <code>canti.json</code> da caricare su GitHub.</p>' +
+    '<label class="hint" style="display:flex;gap:10px;align-items:flex-start;color:var(--text)"><input type="checkbox" id="o_admin" style="width:20px;height:20px;accent-color:var(--accent);flex:none"' + (p.admin ? ' checked' : '') + '>' +
+    '<span><b>Gestisco io l’archivio.</b> Nell’elenco dei canti posso cancellare strisciando verso sinistra. I canti comuni spariscono per tutti solo quando carico il nuovo <code>canti.json</code>.</span></label>' +
     '<div class="btns"><a class="btn sec" href="#merge">Gestisci l’archivio</a></div></div>' +
     '<div class="card"><h2>Backup e condivisione</h2>' +
     '<p class="hint" style="margin-top:0">I tuoi canti personali, le modifiche, le scalette e le tonalità scelte sono salvati solo su questo telefono. Esporta un backup ogni tanto, per non perderli se cambi telefono.</p>' +
@@ -1229,6 +1287,7 @@ function viewSettings(){
   document.getElementById('o_theme').addEventListener('change', e => { p.theme = e.target.value; save(); applyTheme(); });
   document.getElementById('o_nt').addEventListener('change', e => { p.notation = e.target.value; save(); });
   document.getElementById('o_name').addEventListener('change', e => { p.name = e.target.value.trim(); save(); });
+  document.getElementById('o_admin').addEventListener('change', e => { p.admin = e.target.checked; save(); toast(p.admin ? 'Ora puoi cancellare i canti strisciando verso sinistra' : 'Cancellazione con lo swipe disattivata'); });
   const imp = document.getElementById('imp');
   imp.addEventListener('change', async () => { const f = [...imp.files]; imp.value = ''; await importFiles(f); viewSettings(); });
 }
@@ -1295,7 +1354,30 @@ const ACT = {
   back: () => goBack(),
   closemodal: () => closeModal(),
   new: () => { draft = null; location.hash = '#edit-new'; },
-  open: el => { location.hash = '#song-' + el.dataset.id; },
+  open: el => {
+    const li = el.closest('.sw');
+    if (swJust) return;                                         // fine di uno swipe, non un tocco
+    if (li && li.classList.contains('open')){ swClose(li); return; }
+    if (swOpen){ swClose(swOpen); return; }
+    location.hash = '#song-' + el.dataset.id;
+  },
+  swdel: el => {
+    const id = el.dataset.id, so = songById(id);
+    if (!so || !state.prefs.admin) return;
+    if (isShared(id)){
+      state.pendingRemove.push(id); save(); renderResults();
+      toastAction('“' + so.title + '” sarà tolto dall’archivio quando carichi il nuovo canti.json', 'Annulla', () => {
+        state.pendingRemove = state.pendingRemove.filter(x => x !== id); save(); renderResults();
+      });
+    } else {
+      const snap = JSON.stringify({ songs:state.songs, sets:state.sets });
+      state.songs = state.songs.filter(x => x.id !== id);
+      for (const st of state.sets) st.items = st.items.filter(i => i.songId !== id);
+      save(); renderResults();
+      toastAction('“' + so.title + '” eliminato', 'Annulla', () => { const o = JSON.parse(snap); state.songs = o.songs; state.sets = o.sets; save(); renderResults(); });
+    }
+  },
+  undopending: () => { state.pendingRemove = []; save(); renderResults(); toast('Nessun canto verrà tolto'); },
   tag: el => { homeTag = el.dataset.tag; document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === el)); renderResults(); },
   edit: () => { location.hash = '#edit-' + cur.song.id; },
   tr: el => {

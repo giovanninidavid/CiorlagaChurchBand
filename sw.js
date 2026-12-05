@@ -1,6 +1,6 @@
 // Service worker: rende l'app utilizzabile offline.
 // Per pubblicare un aggiornamento cambia il numero di versione.
-const VERSION = 'canti-v3';
+const VERSION = 'canti-v4';
 const RUNTIME = 'canti-runtime-v1';
 const CORE = ['./', './index.html', './canti.json', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './favicon-32.png'];
 

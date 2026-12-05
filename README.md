@@ -20,6 +20,12 @@ Tutto è in `index.html`, senza dipendenze da installare.
 - **Togliere canti**: nella stessa schermata, sezione *Togli canti dall'archivio*, si spuntano i canti da eliminare (c'è una ricerca). Creando il nuovo `canti.json`, l'app ci mette dentro anche un **backup**: l'archivio completo com'era prima dell'ultima cancellazione.
 - **Recuperare canti tolti**: sezione *Archivio di backup → Recupera archivio di backup*. I canti che mancano tornano nell'elenco dei *Canti nuovi*: si scelgono quelli da riportare e si crea di nuovo `canti.json`. Mantengono il loro identificativo, quindi ricompaiono anche nelle scalette in cui erano.
 
+## Cancellare con lo swipe (solo chi gestisce l'archivio)
+- In *Opzioni → Gestione dell'archivio* attiva **Gestisco io l'archivio**: nell'elenco dei canti, strisciando un canto verso sinistra compare il cestino.
+- Un canto **personale** viene cancellato subito (con *Annulla* per qualche secondo).
+- Un canto **comune** viene segnato “da togliere”: sparisce dal tuo elenco e risulta già spuntato in *Gestisci l'archivio → Togli canti*. Per tutti gli altri sparisce quando crei e carichi il nuovo `canti.json`. Finché non lo fai, il riquadro 🗑️ nella pagina dei canti permette di annullare.
+- L'elenco dei canti è in ordine alfabetico (senza badare ad accenti e maiuscole).
+
 ## Archivio protetto da password
 - `canti.json` su GitHub è **cifrato** (AES-GCM con chiave derivata dalla password tramite PBKDF2-SHA256, 250.000 iterazioni): chi lo apre da internet vede solo caratteri illeggibili.
 - Ogni membro del coro inserisce la **password del coro** una volta sola (*Opzioni → Inserisci password*, oppure dal riquadro 🔒 nella pagina dei canti). Poi l'app scarica e aggiorna l'archivio da sola, anche per l'uso offline.
