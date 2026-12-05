@@ -320,7 +320,7 @@ const IT_BASE = {do:0,re:2,mi:4,fa:5,sol:7,la:9,si:11};
 const EN_BASE = {C:0,D:2,E:4,F:5,G:7,A:9,B:11};
 const EN_NAMES = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
 const IT_NAMES = ['Do','Do#','Re','Mib','Mi','Fa','Fa#','Sol','Lab','La','Sib','Si'];
-const SUF_RE = /^(?:maj|min|dim|aug|sus|add|m|M|\+|-|°|ø|Δ|\d|\(|\)|#|♯|b|♭|\*)*$/;
+const SUF_RE = /^(?:maj|min|dim|aug|sus|add|m|M|\+|-|°|ø|Δ|\d|\(|\)|#|♯|b|♭|\*|\/(?=\d))*$/;
 const IGNORE_RE = /^(\|+|\/|-|–|—|\.+|:|%|x\d+|\(x\d+\)|\d+x|\(|\)|\|:|:\|)$/i;
 
 function parseRoot(s){
@@ -337,10 +337,9 @@ function parseChord(str){
   let main = s, bass = null;
   const sl = s.indexOf('/');
   if (sl > 0){
-    main = s.slice(0, sl);
-    const b = parseRoot(s.slice(sl+1));
-    if (!b || b.len !== s.length - sl - 1) return null;
-    bass = b.n;
+    const after = s.slice(sl+1), b = parseRoot(after);
+    if (b && b.len === after.length){ main = s.slice(0, sl); bass = b.n; }
+    else if (!/^\d+$/.test(after)) return null;   // "Re7/4" (sus4 nei canzonieri italiani): il "/4" fa parte del nome
   }
   const r = parseRoot(main);
   if (!r) return null;
@@ -1143,6 +1142,7 @@ function viewSettings(){
     '<div class="card"><h2>Backup e condivisione</h2>' +
     '<p class="hint" style="margin-top:0">I tuoi canti personali, le modifiche, le scalette e le tonalità scelte sono salvati solo su questo telefono. Esporta un backup ogni tanto, per non perderli se cambi telefono.</p>' +
     '<div class="btns"><button class="btn" data-act="export">⬇︎ Esporta backup</button>' +
+    '<button class="btn sec" data-act="pastein">📥 Incolla canti ricevuti</button>' +
     '<label class="btn sec">⬆︎ Importa<input id="imp" type="file" accept=".json,.cho,.chopro,.crd,.pro,.txt,application/json,text/plain" multiple hidden></label></div>' +
     '<p class="hint">Importa un backup <code>.json</code> oppure file ChordPro/testo (<code>.cho</code>, <code>.txt</code>): un canto per file.</p></div>' +
     '<p class="hint">Diritti d’autore: molti canti liturgici sono protetti. Usa l’app per il coro e non pubblicare i testi online.</p></div>';
@@ -1309,6 +1309,19 @@ const ACT = {
     const day = new Date().toISOString().slice(0, 10);
     const slug = norm(state.prefs.name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'canti';
     saveFile('proposta-' + slug + '-' + day + '.json', JSON.stringify({ app:'canti', type:'proposta', from:state.prefs.name, date:day, songs }, null, 1));
+  },
+  pastein: () => {
+    const m = modal('Incolla canti ricevuti', '<p class="hint" style="margin-top:0">Incolla qui il testo ricevuto (quello creato con “Copia i miei canti”). I canti vengono aggiunti tra i tuoi, con l’etichetta “mio”.</p>' +
+      '<textarea id="pastebox" style="width:100%;min-height:160px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:14px" placeholder="{&quot;app&quot;:&quot;canti&quot;,…"></textarea>' +
+      '<div class="btns"><button class="btn" id="pasteok">Aggiungi canti</button><button class="btn sec" data-act="closemodal">Annulla</button></div>');
+    m.querySelector('#pasteok').addEventListener('click', async () => {
+      const t = m.querySelector('#pastebox').value.trim();
+      if (!t){ toast('Incolla prima il testo'); return; }
+      let data; try { data = JSON.parse(t); } catch(e){ toast('Il testo incollato non è completo: copialo di nuovo per intero'); return; }
+      closeModal();
+      await importFiles([new File([JSON.stringify(data)], 'incollato.json', { type:'application/json' })]);
+      if (location.hash.slice(1) === 'opzioni') viewSettings();
+    });
   },
   copymine: () => {
     const nm = document.getElementById('o_name');
