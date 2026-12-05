@@ -1,8 +1,8 @@
 // Service worker: rende l'app utilizzabile offline.
 // Per pubblicare un aggiornamento cambia il numero di versione.
-const VERSION = 'canti-v2';
+const VERSION = 'canti-v3';
 const RUNTIME = 'canti-runtime-v1';
-const CORE = ['./', './index.html', './canti.json', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+const CORE = ['./', './index.html', './canti.json', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png', './favicon-32.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));
