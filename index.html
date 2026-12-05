@@ -1134,8 +1134,9 @@ function viewSettings(){
     '<div class="card"><h2>Proponi i tuoi canti</h2>' +
     '<p class="hint" style="margin-top:0">Hai aggiunto o corretto dei canti? Mandali a chi gestisce l’archivio: li controlla e li aggiunge per tutti.</p>' +
     '<label class="f"><span>Il tuo nome</span><input id="o_name" value="' + esc(p.name || '') + '" placeholder="Es. Marco (chitarra)" autocomplete="name"></label>' +
-    '<div class="btns"><button class="btn" data-act="sendmine">📤 Invia i miei canti al coro (' + myProposals().length + ')</button></div>' +
-    '<p class="hint">Ottieni un piccolo file con i tuoi canti nuovi e modificati: mandalo su WhatsApp o per email.</p></div>' +
+    '<div class="btns"><button class="btn" data-act="sendmine">📤 Invia i miei canti al coro (' + myProposals().length + ')</button>' +
+    '<button class="btn sec" data-act="copymine">📋 Copia i miei canti</button></div>' +
+    '<p class="hint">“Invia” crea un piccolo file con i tuoi canti nuovi e modificati da mandare su WhatsApp o per email. “Copia” li mette negli appunti, da incollare in un messaggio.</p></div>' +
     '<div class="card"><h2>Gestione dell’archivio</h2>' +
     '<p class="hint" style="margin-top:0">Per chi aggiorna l’archivio comune: aggiungi i canti ricevuti, togli quelli che non servono più o recupera il backup, poi crea il nuovo <code>canti.json</code> da caricare su GitHub.</p>' +
     '<div class="btns"><a class="btn sec" href="#merge">Gestisci l’archivio</a></div></div>' +
@@ -1308,6 +1309,15 @@ const ACT = {
     const day = new Date().toISOString().slice(0, 10);
     const slug = norm(state.prefs.name).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'canti';
     saveFile('proposta-' + slug + '-' + day + '.json', JSON.stringify({ app:'canti', type:'proposta', from:state.prefs.name, date:day, songs }, null, 1));
+  },
+  copymine: () => {
+    const nm = document.getElementById('o_name');
+    if (nm) { state.prefs.name = nm.value.trim(); save(); }
+    const songs = myProposals();
+    if (!songs.length){ toast('Non hai canti nuovi o modificati da copiare'); return; }
+    const text = JSON.stringify({ app:'canti', type:'proposta', from:state.prefs.name || '', date:new Date().toISOString().slice(0, 10), songs });
+    const ok = () => toast('Copiati ' + songs.length + ' canti: incollali in un messaggio');
+    try { navigator.clipboard.writeText(text).then(ok, () => showCopy(text)); } catch(e){ showCopy(text); }
   },
   mergemake: () => mergeMake(),
   mergerestore: () => mergeRestore()
