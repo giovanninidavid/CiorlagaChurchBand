@@ -15,7 +15,8 @@ Tutto è in `index.html`, senza dipendenze da installare.
 ## Archivio comune del coro
 - I canti comuni sono nel file `canti.json` di questa cartella. L'app lo scarica a ogni apertura (con internet) e lo tiene per l'uso offline.
 - Ognuno può aggiungere canti **personali** (segnati “mio”) o modificare un canto comune (“modificato”): restano solo sul suo telefono e si possono riportare alla versione comune.
-- **Per aggiornare l'archivio**: nell'app vai in *Opzioni → Archivio comune → Per chi gestisce l'archivio → Esporta archivio comune*. Il file `canti.json` contiene tutti i canti che vedi (comuni, tuoi personali e tue modifiche). Caricalo su GitHub in `canti/` con *Add file → Upload files*, sostituendo il vecchio, e fai *Commit changes*. Dopo un paio di minuti tutti lo ricevono.
+- **Proporre canti**: chiunque, in *Opzioni → Proponi i tuoi canti*, scrive il proprio nome e preme *Invia i miei canti al coro*. Ottiene un piccolo file (`proposta-nome-data.json`) con i suoi canti nuovi e modificati da mandare su WhatsApp o per email a chi gestisce l'archivio.
+- **Aggiornare l'archivio** (una sola persona): *Opzioni → Gestione dell'archivio → Aggiungi canti all'archivio*. Si caricano i file ricevuti (anche più insieme); l'app li confronta con l'archivio attuale e li divide in *canti nuovi* e *canti modificati* (con le differenze riga per riga). I canti già presenti e uguali vengono ignorati; se più persone propongono lo stesso canto si sceglie quale versione tenere. Le proposte fatte su questo telefono compaiono già nell'elenco. Poi *Crea canti.json* e lo si carica su GitHub in `canti/` con *Add file → Upload files*, sostituendo il vecchio, e *Commit changes*. Dopo un paio di minuti tutti lo ricevono.
 
 ## Pubblicazione
 1. Su GitHub: *Settings → Pages* → pubblica dal branch scelto (cartella root).
