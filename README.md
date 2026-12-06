@@ -8,6 +8,7 @@ Tutto è in `index.html`, senza dipendenze da installare.
 - **Trasposizione** a mezzi toni, notazione **italiana (Do Re Mi)** o **anglosassone (C D E)**, accordi mostrabili/nascondibili, dimensione del testo.
 - **Scalette** per la messa: canti in ordine con il momento liturgico, tonalità salvata per ogni canto, scorrimento con le frecce o con uno swipe, condivisione dell'elenco su WhatsApp.
 - **Scansione da foto (OCR)**: riconosce testo e accordi scritti sopra le parole e li converte in formato ChordPro modificabile. Usa [Tesseract.js](https://github.com/naptha/tesseract.js) caricato al primo uso (serve internet solo quella volta).
+  Per gli accordi (anche scritti a mano) l'app applica le regole del coro: sono le 7 note italiane *Do Re Mi Fa Sol La Si* con `-`, `+`, `b`, `#`, `m` e numeri (`7`, `4`, `7/4`…), su una riga a parte sopra il testo. Le righe di accordi vengono rilette ammettendo solo questi caratteri e le letture sbagliate tipiche (`5ol`, `Rc`, `M1`, `Lo`, `D0`, `So/`, `Mi–`…) sono corrette in automatico. Quello che resta illeggibile rimane tra `[ ]` per correggerlo a mano.
 - **Converti** testi incollati con gli accordi sulla riga sopra.
 - **Offline** grazie al service worker; schermo sempre acceso mentre si legge.
 - **Backup** JSON (export/import) per salvare i dati e passarli agli altri del coro; import di file ChordPro `.cho`/`.txt`.
