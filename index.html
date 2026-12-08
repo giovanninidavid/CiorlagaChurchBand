@@ -1295,7 +1295,7 @@ function ocrToChordPro(words){
       const N = lines[i+1];
       if (N && !isCh(N) && N.yc - L.yc < step * 1.6 && !sectionLabel(N.words.map(w => w.t).join(' '))){
         out.push(mergeOcr(L, N)); i++;
-      } else { const cs = L.words.map(w => w.ch ? '[' + itChord(w.ch) + ']' : isDoubt(w) ? doubtMark(w) : null).filter(Boolean); if (cs.length) out.push(cs.join(' ')); }
+      } else { const cs = L.words.map(chordOut).filter(Boolean); if (cs.length) out.push(cs.join(' ')); }
       continue;
     }
     const txt = L.words.map(w => w.t).join(' ');
@@ -1305,8 +1305,27 @@ function ocrToChordPro(words){
 }
 /* Accordi dubbi: un pezzo sulla riga degli accordi che non è un accordo italiano valido (es. "to").
    Nel testo resta un segnaposto ‹?1› e dopo la scansione l'app chiede cosa metterci. */
-let ocrDoubts = null, ocrCanvas = null, ocrH = 20;
+let ocrDoubts = null, ocrCanvas = null, ocrH = 20, scanKey = '', ocrKey = null;
+const isMinor = p => /^(m(?!aj)|-)/.test(p.suf);
+function parseKey(k){ const p = k && parseChord(k); return p ? { n:p.n, minor:isMinor(p) } : null; }
+// quanto è "strano" un accordo nella tonalità: 0 = della tonalità, 1 = comune in prestito/dominante secondaria, 3 = fuori tonalità
+function keyPenalty(c, key){
+  const p = key && parseChord(c); if (!p) return 0;
+  const r = (p.n - key.n + 12) % 12, q = isMinor(p) ? 'm' : 'M';
+  const tab = key.minor
+    ? { 0:{ m:0, M:1 }, 2:{ M:1 }, 3:{ M:0 }, 5:{ m:0, M:1 }, 7:{ m:0, M:0 }, 8:{ M:0 }, 10:{ M:0 } }
+    : { 0:{ M:0 }, 2:{ m:0, M:1 }, 4:{ m:0, M:1 }, 5:{ M:0, m:1 }, 7:{ M:0 }, 9:{ m:0, M:1 }, 10:{ M:1 } };
+  const v = tab[r] && tab[r][q]; return v == null ? 3 : v;
+}
 const isDoubt = w => !w.ch && !IGNORE_RE.test(w.t) && /[\p{L}\d]/u.test(w.t) && w.t.length <= 6;
+// accordo letto ma fuori tonalità e con poca sicurezza: meglio chiedere, proponendo quello più probabile
+function offKey(w){
+  if (!ocrKey || !w.ch || (w.cf != null && w.cf >= 75) || keyPenalty(w.ch, ocrKey) < 3) return false;
+  const g = guessChord(w.t, ocrKey);
+  if (g === itChord(w.ch)) return false;
+  w.guess = g; return true;
+}
+const chordOut = w => w.ch && !offKey(w) ? '[' + itChord(w.ch) + ']' : (w.ch || isDoubt(w)) ? doubtMark(w) : null;
 function lev(a, b){
   const d = Array.from({ length:a.length + 1 }, (_, i) => [i]);
   for (let j = 1; j <= b.length; j++) d[0][j] = j;
@@ -1314,12 +1333,25 @@ function lev(a, b){
     d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
   return d[a.length][b.length];
 }
-function guessChord(t){
-  const m = String(t).match(/^([^-+#\d\/]*)(.*)$/), core = m[1].toLowerCase().replace(/0/g, 'o').replace(/[1|!]/g, 'l').replace(/5/g, 's');
-  let best = 'Do', bd = Infinity;
-  for (const r of ['Do','Re','Mi','Fa','Sol','La','Si']){ const d = lev(core, r.toLowerCase()); if (d < bd){ bd = d; best = r; } }
-  const suf = m[2].replace(/[^-+#\d\/]/g, '');
-  return parseChord(best + suf) ? best + suf : best;
+// accordo più probabile per una lettura dubbia: somiglianza con il nome della nota + tonalità (se indicata)
+const FIRST_LIKE = { d:'o0bt', r:'pk', m:'nh', f:'tp', s:'5$z', l:'1i|' };
+function noteDist(core, base){
+  if (!core) return 4;
+  const a = core[0], b = base[0];
+  return (a === b ? 0 : (FIRST_LIKE[b] || '').includes(a) ? 1 : 2) + lev(core.slice(1), base.slice(1));
+}
+function guessChord(t, key){
+  const m = String(t).trim().match(/^([\p{L}015|!$]*)(.*)$/u);
+  const core = m[1].toLowerCase().replace(/(?!^)0/g, 'o').replace(/(?!^)[1|!]/g, 'l').replace(/(?!^)[5$]/g, 's');
+  const rest = m[2], acc = /[#b♯♭]/.test(rest) || /b$/.test(core);
+  const wantMin = /^-|^m(?!aj)/.test(rest), num = (rest.match(/\d+(\/\d+)?/) || [''])[0];
+  let best = 'Do', bs = Infinity;
+  for (const r of IT_NAMES) for (const min of [false, true]){
+    const name = r + (min ? '-' : ''), base = r.replace(/[#b]$/, '').toLowerCase();
+    const sc = noteDist(core.replace(/b$/, ''), base) * 3 + (/[#b]$/.test(r) !== acc ? 1 : 0) + (min !== wantMin ? 1 : 0) + keyPenalty(name, key);
+    if (sc < bs){ bs = sc; best = name; }
+  }
+  return parseChord(best + num) ? best + num : best;
 }
 function doubtMark(w){
   if (!ocrDoubts) return null;
@@ -1334,7 +1366,7 @@ function doubtMark(w){
     c.getContext('2d').drawImage(ocrCanvas, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
     try { img = c.toDataURL('image/jpeg', .8); } catch(e){}
   }
-  ocrDoubts.push({ n, t:w.t, img, guess:guessChord(w.t) });
+  ocrDoubts.push({ n, t:w.t, img, guess:w.guess || guessChord(w.t, ocrKey) });
   return '‹?' + n + '›';
 }
 function mergeOcr(chL, lyL){
@@ -1350,7 +1382,7 @@ function mergeOcr(chL, lyL){
   const pos = [];
   for (const w of chL.words){
     // tra [] solo accordi italiani validi; un pezzo dubbio diventa un segnaposto ‹?n› da controllare
-    const c = w.ch ? '[' + itChord(w.ch) + ']' : isDoubt(w) ? doubtMark(w) : null;
+    const c = chordOut(w);
     if (!c) continue;
     let idx;
     if (w.x0 >= end) idx = s.length + Math.max(1, Math.round((w.x0 - end) / charW));
@@ -1374,7 +1406,7 @@ async function runScan(files){
   const th = document.getElementById('thumbs'); th.innerHTML = '';
   try {
     const parts = []; let firstImg = null;
-    ocrDoubts = [];
+    ocrDoubts = []; ocrKey = parseKey(scanKey);
     ocrStatus('Preparo le immagini…', 0);
     const worker = await getWorker();
     for (let i = 0; i < files.length; i++){
@@ -1402,13 +1434,13 @@ async function runScan(files){
     const b2 = lines.join('\n').trim();
     // tengo solo i dubbi rimasti nel testo (il titolo tolto non ne ha)
     const doubts = ocrDoubts.filter(d => b2.includes('‹?' + d.n + '›'));
-    draft = { fromScan:true, title: title.charAt(0) + title.slice(1).toLowerCase(), body:b2, key:'', img:firstImg, doubts };
+    draft = { fromScan:true, title: title.charAt(0) + title.slice(1).toLowerCase(), body:b2, key:scanKey, img:firstImg, doubts };
     location.hash = '#edit-new';
   } catch(e){
     console.error(e);
     ocrStatus('Errore: ' + (e && e.message ? e.message : e), 0);
   } finally {
-    ocrBusy = false; cur.page = ''; ocrDoubts = null; ocrCanvas = null;
+    ocrBusy = false; cur.page = ''; ocrDoubts = null; ocrCanvas = null; ocrKey = null;
     document.querySelectorAll('[data-scanbtn]').forEach(b => b.disabled = false);
   }
 }
@@ -1416,6 +1448,10 @@ function viewScan(){
   app.innerHTML = header('Scansiona un canto') + '<div class="wrap">' +
     '<div class="card"><h2>Da una foto al testo con accordi</h2>' +
     '<p class="hint" style="margin-top:0">Fotografa il foglio del canto: l’app riconosce il testo e gli accordi scritti sopra le parole e li trasforma in un canto modificabile.</p>' +
+    '<label class="f"><span>Tonalità del canto (se la sai)</span><select id="scankey"><option value="">Non lo so</option>' +
+      '<optgroup label="Maggiore">' + IT_NAMES.map(k => '<option' + (k === scanKey ? ' selected' : '') + '>' + k + '</option>').join('') + '</optgroup>' +
+      '<optgroup label="Minore">' + IT_NAMES.map(k => k + '-').map(k => '<option' + (k === scanKey ? ' selected' : '') + '>' + k + '</option>').join('') + '</optgroup></select></label>' +
+    '<p class="hint" style="margin-top:-4px">Serve come suggerimento: l’app sa quali accordi sono probabili e controlla quelli che sembrano fuori tonalità.</p>' +
     '<div class="btns"><label class="btn" data-scanbtn>📷 Scatta foto<input id="cam" type="file" accept="image/*" capture="environment" hidden></label>' +
     '<label class="btn sec" data-scanbtn>🖼️ Dalla galleria<input id="gal" type="file" accept="image/*" multiple hidden></label></div>' +
     '<div id="ocr" style="display:none"><div class="prog"><i id="ocr_b"></i></div><div class="hint" id="ocr_t"></div></div>' +
@@ -1428,6 +1464,7 @@ function viewScan(){
     '<li>La prima volta serve internet per scaricare il motore OCR (circa 5–10 MB); poi resta in memoria.</li></ul></div>' +
     '<div class="card"><h2>Hai il testo in un file o in un messaggio?</h2><p class="hint" style="margin-top:0">Crea un nuovo canto, incolla il testo e premi “Converti”: gli accordi scritti sulla riga sopra vengono spostati al posto giusto.</p>' +
     '<button class="btn sec" data-act="new">Incolla un testo</button></div></div>';
+  document.getElementById('scankey').addEventListener('change', e => { scanKey = e.target.value; });
   for (const id of ['cam', 'gal']){
     const inp = document.getElementById(id);
     inp.addEventListener('change', () => { const f = [...inp.files]; inp.value = ''; runScan(f); });
