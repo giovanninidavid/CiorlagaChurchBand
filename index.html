@@ -1066,37 +1066,67 @@ async function fileToCanvas(file){
 // (D R M F S L o e i a l, m, - + b #, numeri): per la scrittura a mano aiuta molto.
 const CHORD_CHARS = 'DRMFSLoeialmsud#b+-/()0123456789';
 async function refineChordLines(worker, canvas, words){
+  words = cleanWords(words);
   if (!words.length) return words;
   const { lines, H } = groupLines(words);
   lines.forEach(L => { L.orig = L.words; annotateLine(L, H); });
-  const todo = lines.filter((L, i) => (L.chord || L.maybeChord) && lines[i+1] && !lines[i+1].chord);
-  if (!todo.length) return words;
+  const ls = lines.filter(L => L.words.length);
+  const top = L => Math.min(...L.words.map(w => w.y0)), bot = L => Math.max(...L.words.map(w => w.y1));
+  const jobs = [];
+  ls.forEach((L, i) => { if ((L.chord || L.maybeChord) && ls[i+1] && !ls[i+1].chord) jobs.push({ L, y0:top(L) - H * 0.35, y1:bot(L) + H * 0.35 }); });
+  // accordi che Tesseract non ha visto affatto (es. un "DO" da solo): spazio con inchiostro sopra una riga di testo
+  const g0 = canvas.getContext('2d', { willReadFrequently:true });
+  ls.forEach((N, i) => {
+    const P = ls[i-1]; if (!P || N.chord || N.maybeChord || P.chord || P.maybeChord) return;
+    const y0 = bot(P) + H * 0.15, y1 = top(N) - H * 0.1;
+    if (y1 - y0 < H * 0.7) return;
+    const x0 = Math.max(0, Math.min(P.words[0].x0, N.words[0].x0) - H), x1 = Math.min(canvas.width, Math.max(...N.words.map(w => w.x1), ...P.words.map(w => w.x1)) + H * 4);
+    const bw = Math.max(1, Math.round(x1 - x0)), bh = Math.round(y1 - y0);
+    const d = g0.getImageData(Math.round(x0), Math.round(y0), bw, bh).data;
+    let ink = 0, ix0 = bw, ix1 = 0, iy0 = bh, iy1 = 0;
+    for (let k = 0, p = 0; k < d.length; k += 4, p++) if (d[k] < 110){
+      ink++; const x = p % bw, y = (p / bw) | 0;
+      if (x < ix0) ix0 = x; if (x > ix1) ix1 = x; if (y < iy0) iy0 = y; if (y > iy1) iy1 = y;
+    }
+    // ritaglio stretto attorno all'inchiostro: Tesseract legge meglio una parola isolata
+    if (ink > H * H * 0.4) jobs.push({ gap:true, x0:x0 + ix0 - H, x1:x0 + ix1 + H, y0:y0 + iy0 - H * 0.4, y1:y0 + iy1 + H * 0.4 });
+  });
+  if (!jobs.length) return words;
   const count = ws => ws.filter(w => fixChord(w.t)).length;
+  const add = [];
   await worker.setParameters({ tessedit_char_whitelist:CHORD_CHARS, tessedit_pageseg_mode:'7' });
   try {
-    for (const L of todo){
-      const y0 = Math.max(0, Math.min(...L.words.map(w => w.y0)) - H * 0.35);
-      const y1 = Math.min(canvas.height, Math.max(...L.words.map(w => w.y1)) + H * 0.35);
+    for (const J of jobs){
+      const y0 = Math.max(0, J.y0), y1 = Math.min(canvas.height, J.y1);
+      const cx0 = Math.max(0, J.x0 || 0), cx1 = Math.min(canvas.width, J.x1 || canvas.width);
       const sc = Math.min(3, Math.max(1, 70 / (y1 - y0))), pad = 20;
       const c = document.createElement('canvas');
-      c.width = Math.round(canvas.width * sc) + pad * 2; c.height = Math.round((y1 - y0) * sc) + pad * 2;
+      c.width = Math.round((cx1 - cx0) * sc) + pad * 2; c.height = Math.round((y1 - y0) * sc) + pad * 2;
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-      g.drawImage(canvas, 0, y0, canvas.width, y1 - y0, pad, pad, c.width - pad * 2, c.height - pad * 2);
+      g.drawImage(canvas, cx0, y0, cx1 - cx0, y1 - y0, pad, pad, c.width - pad * 2, c.height - pad * 2);
       const { data } = await worker.recognize(c, {}, { blocks:true, text:true });
       const nw = collectWords(data).map(w => {
-        const x0 = (w.x0 - pad) / sc, x1 = (w.x1 - pad) / sc, a = (w.y0 - pad) / sc + y0, b = (w.y1 - pad) / sc + y0;
+        const x0 = (w.x0 - pad) / sc + cx0, x1 = (w.x1 - pad) / sc + cx0, a = (w.y0 - pad) / sc + y0, b = (w.y1 - pad) / sc + y0;
         return { t:w.t, cf:w.cf, x0, x1, y0:a, y1:b, yc:(a + b) / 2 };
-      });
-      const a = count(nw), b = count(L.orig);
+      }).filter(w => w.cf >= 40 || fixChord(w.t));
+      if (J.gap && !nw.length) continue;
+      const a = count(nw);
+      if (J.gap){
+        // riga trovata nello spazio vuoto: solo se è fatta di accordi sicuri
+        const sure = nw.filter(w => { const c = fixChord(w.t); return c && (w.cf >= 50 || (w.t.length >= 2 && parseChord(c).nt === 'it')); });
+        if (sure.length && sure.length >= nw.length * 0.6){ const yc = sure.reduce((t, w) => t + w.yc, 0) / sure.length; add.push(...sure.map(w => ({ ...w, yc }))); }
+        continue;
+      }
+      const L = J.L, b = count(L.orig);
       // la seconda lettura sostituisce la prima solo se questa aveva pezzi non riconosciuti
       if (b < L.orig.length && a > b && a >= Math.max(1, nw.length * 0.6)) L.nw = nw;
     }
   } finally {
     await worker.setParameters({ tessedit_char_whitelist:'', tessedit_pageseg_mode:'6' });
   }
-  let out = words;
-  for (const L of todo) if (L.nw){
-    const yc = L.orig.reduce((t, w) => t + w.yc, 0) / L.orig.length;
+  let out = words.concat(add);
+  for (const J of jobs) if (J.L && J.L.nw){
+    const L = J.L, yc = L.orig.reduce((t, w) => t + w.yc, 0) / L.orig.length;
     out = out.filter(w => !L.orig.includes(w)).concat(L.nw.map(w => ({ ...w, yc })));
   }
   return out;
@@ -1107,6 +1137,21 @@ function collectWords(data){
   return words.filter(w => w.text && w.text.trim()).map(w => ({ t:w.text.trim(), cf:w.confidence == null ? 100 : w.confidence, x0:w.bbox.x0, x1:w.bbox.x1, y0:w.bbox.y0, y1:w.bbox.y1, yc:(w.bbox.y0 + w.bbox.y1) / 2 }));
 }
 const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+// Via le letture poco sicure (bordo del tavolo, macchie, pieghe) prima di formare le righe,
+// altrimenti "agganciano" parole di righe diverse. Gli accordi italiani si tengono comunque.
+function cleanWords(words){
+  const H = median(words.map(w => w.y1 - w.y0)) || 20;
+  const good = words.filter(w => (w.cf == null ? 100 : w.cf) >= 85 && w.t.length >= 3).map(w => w.x0).sort((a, b) => a - b);
+  const left = good.length ? good[Math.floor(good.length * 0.05)] - H * 2 : -Infinity;
+  return words.filter(w => {
+    if (w.x1 < left && w.t.length <= 3 && !fixChord(w.t)) return false;   // bordo del tavolo a sinistra
+    const c = w.cf == null ? 100 : w.cf;
+    if (/^[|!¦\/\\]+$/.test(w.t)) return false;                 // pieghe e righe verticali
+    if (c >= 30 || /^[-+#]$|^\d$/.test(w.t)) return true;   // "-" "7" staccati: servono per riunire "Si" + "-"
+    const ch = fixChord(w.t);
+    return !!(ch && w.t.length >= 2 && parseChord(ch).nt === 'it');
+  });
+}
 function groupLines(words){
   const H = median(words.map(w => w.y1 - w.y0)) || 20;
   // da sinistra a destra, ogni parola si attacca alla riga la cui ultima parola è alla stessa altezza:
@@ -1134,7 +1179,7 @@ const OCR_ROOTS = [
   ['Do',  /^[DdO0][oO0Q°òó]/],
   ['Re',  /^[RrPpKk][eEcCèé€3]/],
   ['Mi',  /^(?:[Mm]|rn|N[l1I|])[iIl1|!ìíj]{1,2}/],
-  ['Fa',  /^[FfTt][aAàáoQ@]/],
+  ['Fa',  /^[FfT][aAàáoQ@]/],
   ['La',  /^[Ll1I|][aAàáoQ@]/],
   ['Si',  /^[S5$s][iIl1|!ìíj]/],
 ];
@@ -1203,8 +1248,9 @@ function annotateLine(L, H){
   return L;
 }
 function ocrToChordPro(words){
-  const { lines, H } = groupLines(words);
-  lines.forEach(L => annotateLine(L, H));
+  const g = groupLines(cleanWords(words)), H = g.H;
+  g.lines.forEach(L => annotateLine(L, H));
+  const lines = g.lines.filter(L => L.words.length);
   const isCh = L => L.chord;
   const dists = []; for (let i = 1; i < lines.length; i++) dists.push(lines[i].yc - lines[i-1].yc);
   const step = median(dists) || H * 1.6;
