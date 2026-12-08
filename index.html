@@ -929,26 +929,137 @@ async function getWorker(){
   }
   return ocrWorker;
 }
+/* Preparazione della foto prima dell'OCR:
+   1) ritaglio del foglio (il tavolo intorno viene sbiancato),
+   2) luce uniforme (toglie ombre e angoli scuri),
+   3) raddrizzatura automatica del foglio storto. */
+function grayOf(g, w, h){
+  const px = g.getImageData(0, 0, w, h).data, a = new Uint8ClampedArray(w * h);
+  for (let i = 0, j = 0; j < a.length; i += 4, j++) a[j] = (px[i] * 77 + px[i+1] * 150 + px[i+2] * 29) >> 8;
+  return a;
+}
+function otsu(vals){
+  const hist = new Float64Array(256); for (const v of vals) hist[v | 0]++;
+  const n = vals.length; let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sB = 0, wB = 0, best = 0, thr = 128;
+  for (let t = 0; t < 256; t++){
+    wB += hist[t]; if (!wB) continue; const wF = n - wB; if (!wF) break;
+    sB += t * hist[t]; const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF);
+    if (v > best){ best = v; thr = t; }
+  }
+  return thr;
+}
+function paperMask(gray, w, h){
+  // celle di ~1/120 dell'immagine; il valore è il "massimo" (dopo media su 2x2) così il testo non scurisce la carta
+  const cs = Math.max(4, Math.round(Math.max(w, h) / 120)), cw = Math.ceil(w / cs), ch = Math.ceil(h / cs);
+  const half = Math.max(2, cs >> 1), cell = new Float32Array(cw * ch);
+  for (let cy = 0; cy < ch; cy++) for (let cx = 0; cx < cw; cx++){
+    let mx = 0;
+    for (let y = cy * cs; y < Math.min(h, cy * cs + cs); y += half) for (let x = cx * cs; x < Math.min(w, cx * cs + cs); x += half){
+      let s = 0, n = 0;
+      for (let yy = y; yy < Math.min(h, y + half); yy += 2) for (let xx = x; xx < Math.min(w, x + half); xx += 2){ s += gray[yy * w + xx]; n++; }
+      if (n && s / n > mx) mx = s / n;
+    }
+    cell[cy * cw + cx] = mx;
+  }
+  const thr = otsu(cell);
+  // "fuori" = celle scure raggiungibili dal bordo; tutto il resto è foglio (testo compreso)
+  const out = new Uint8Array(cw * ch), st = [];
+  for (let x = 0; x < cw; x++){ st.push(x, (ch - 1) * cw + x); }
+  for (let y = 0; y < ch; y++){ st.push(y * cw, y * cw + cw - 1); }
+  while (st.length){
+    const k = st.pop(); if (out[k] || cell[k] >= thr) continue; out[k] = 1;
+    const x = k % cw, y = (k / cw) | 0;
+    if (x > 0) st.push(k - 1); if (x < cw - 1) st.push(k + 1); if (y > 0) st.push(k - cw); if (y < ch - 1) st.push(k + cw);
+  }
+  let nOut = 0, sOut = 0, sIn = 0;
+  for (let k = 0; k < out.length; k++){ if (out[k]){ nOut++; sOut += cell[k]; } else sIn += cell[k]; }
+  const nIn = out.length - nOut;
+  // solo se c'è davvero uno sfondo scuro attorno a un foglio chiaro abbastanza grande
+  if (nOut < out.length * 0.03 || nIn < out.length * 0.25 || sIn / nIn - sOut / nOut < 50) return null;
+  let x0 = cw, y0 = ch, x1 = 0, y1 = 0;
+  for (let k = 0; k < out.length; k++) if (!out[k]){ const x = k % cw, y = (k / cw) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  x0 = Math.max(0, x0 - 1); y0 = Math.max(0, y0 - 1); x1 = Math.min(cw - 1, x1 + 1); y1 = Math.min(ch - 1, y1 + 1);
+  return { cs, cw, ch, out, box:{ x:x0 * cs, y:y0 * cs, w:Math.min(w, (x1 + 1) * cs) - x0 * cs, h:Math.min(h, (y1 + 1) * cs) - y0 * cs } };
+}
+function flattenLight(gray, w, h){
+  // sfondo = massimo locale (blocchi ~1/40 della foto) ammorbidito; ogni pixel viene diviso per lo sfondo
+  const bs = Math.max(16, Math.round(Math.max(w, h) / 40)), bw = Math.ceil(w / bs), bh = Math.ceil(h / bs);
+  const small = document.createElement('canvas'); small.width = bw; small.height = bh;
+  const sg = small.getContext('2d'), sd = sg.createImageData(bw, bh), vals = [];
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++){
+    const v = [];
+    for (let y = by * bs; y < Math.min(h, by * bs + bs); y += 3) for (let x = bx * bs; x < Math.min(w, bx * bs + bs); x += 3) v.push(gray[y * w + x]);
+    v.sort((a, b) => a - b);
+    const m = v[Math.floor(v.length * 0.9)] || 255; vals.push(m);
+  }
+  // un blocco tutto scritto (pochi pixel chiari) prende lo sfondo dai vicini: media pesata 3x3 dei massimi
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++){
+    let m = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){ const x = bx + dx, y = by + dy; if (x >= 0 && y >= 0 && x < bw && y < bh) m = Math.max(m, vals[y * bw + x] - (dx || dy ? 6 : 0)); }
+    const i = (by * bw + bx) * 4; sd.data[i] = sd.data[i+1] = sd.data[i+2] = m; sd.data[i+3] = 255;
+  }
+  sg.putImageData(sd, 0, 0);
+  const big = document.createElement('canvas'); big.width = w; big.height = h;
+  const bg = big.getContext('2d', { willReadFrequently:true }); bg.imageSmoothingEnabled = true; bg.imageSmoothingQuality = 'high';
+  bg.drawImage(small, 0, 0, w, h);
+  const bp = bg.getImageData(0, 0, w, h).data;
+  for (let j = 0, i = 0; j < gray.length; j++, i += 4){ const b = Math.max(40, bp[i]); gray[j] = Math.min(255, gray[j] * 255 / b); }
+}
+function skewAngle(gray, w, h){
+  // angolo che rende più "netti" i profili orizzontali delle righe di testo
+  const st = Math.max(1, Math.round(Math.max(w, h) / 900)), pts = [];
+  for (let y = 0; y < h; y += st) for (let x = 0; x < w; x += st) if (gray[y * w + x] < 110) pts.push(x / st, y / st);
+  if (pts.length < 200) return 0;
+  const H = Math.ceil(h / st) + Math.ceil(w / st) + 10, hist = new Float64Array(H * 2);
+  const score = a => {
+    hist.fill(0); const t = Math.tan(a * Math.PI / 180);
+    for (let i = 0; i < pts.length; i += 2){ const r = Math.round(pts[i+1] - pts[i] * t) + H; hist[r]++; }
+    let s = 0; for (const v of hist) s += v * v; return s;
+  };
+  let best = 0, bs = score(0);
+  for (let a = -10; a <= 10; a += 0.5){ const s = score(a); if (s > bs){ bs = s; best = a; } }
+  const c = best;
+  for (let a = c - 0.5; a <= c + 0.5; a += 0.1){ const s = score(a); if (s > bs){ bs = s; best = a; } }
+  return Math.abs(best) < 0.15 ? 0 : best;
+}
 async function fileToCanvas(file){
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Immagine non leggibile')); i.src = url; });
     let w = img.naturalWidth, h = img.naturalHeight;
-    const mx = Math.max(w, h), sc = mx > 2600 ? 2600 / mx : (mx < 1400 ? 1400 / mx : 1);
+    const mx = Math.max(w, h), sc = mx > 2600 ? 2600 / mx : (mx < 1600 ? 1600 / mx : 1);
     w = Math.round(w * sc); h = Math.round(h * sc);
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const g = c.getContext('2d', { willReadFrequently:true });
     g.drawImage(img, 0, 0, w, h);
-    // scala di grigi + aumento del contrasto (taglio dell'1% più chiaro/scuro)
-    const d = g.getImageData(0, 0, w, h), px = d.data, hist = new Uint32Array(256);
-    for (let i = 0; i < px.length; i += 4){ const v = (px[i] * 77 + px[i+1] * 150 + px[i+2] * 29) >> 8; px[i] = v; hist[v]++; }
-    const tot = w * h; let lo = 0, hi = 255, acc = 0;
-    for (; lo < 255; lo++){ acc += hist[lo]; if (acc > tot * .01) break; }
-    acc = 0; for (; hi > 0; hi--){ acc += hist[hi]; if (acc > tot * .01) break; }
-    const span = Math.max(1, hi - lo);
-    for (let i = 0; i < px.length; i += 4){ let v = (px[i] - lo) * 255 / span; v = v < 0 ? 0 : v > 255 ? 255 : v; px[i] = px[i+1] = px[i+2] = v; }
-    g.putImageData(d, 0, 0);
-    return c;
+    let gray = grayOf(g, w, h);
+    // 1) ritaglio del foglio (senza cancellare niente: un'ombra forte non deve mangiare il testo)
+    const pm = paperMask(gray, w, h);
+    if (pm && pm.box.w * pm.box.h < w * h * 0.92){
+      const b = pm.box, cg = new Uint8ClampedArray(b.w * b.h);
+      for (let y = 0; y < b.h; y++) cg.set(gray.subarray((b.y + y) * w + b.x, (b.y + y) * w + b.x + b.w), y * b.w);
+      gray = cg; w = b.w; h = b.h;
+    }
+    // 2) luce uniforme + contrasto (taglio dell'1% più chiaro/scuro)
+    flattenLight(gray, w, h);
+    const hist = new Uint32Array(256); for (const v of gray) hist[v]++;
+    let lo = 0, hi = 255, acc = 0;
+    for (; lo < 255; lo++){ acc += hist[lo]; if (acc > gray.length * .01) break; }
+    hi = 255; const span = Math.max(1, hi - lo);
+    for (let j = 0; j < gray.length; j++){ const v = (gray[j] - lo) * 255 / span; gray[j] = v < 0 ? 0 : v > 255 ? 255 : v; }
+    const flat = document.createElement('canvas'); flat.width = w; flat.height = h;
+    const fg = flat.getContext('2d'), fd = fg.createImageData(w, h);
+    for (let j = 0, i = 0; j < gray.length; j++, i += 4){ fd.data[i] = fd.data[i+1] = fd.data[i+2] = gray[j]; fd.data[i+3] = 255; }
+    fg.putImageData(fd, 0, 0);
+    // 3) raddrizza
+    const ang = skewAngle(gray, w, h);
+    if (!ang) return flat;
+    const r = -ang * Math.PI / 180, cs = Math.abs(Math.cos(r)), sn = Math.abs(Math.sin(r));
+    const out = document.createElement('canvas'); out.width = Math.round(w * cs + h * sn); out.height = Math.round(w * sn + h * cs);
+    const og = out.getContext('2d'); og.fillStyle = '#fff'; og.fillRect(0, 0, out.width, out.height);
+    og.translate(out.width / 2, out.height / 2); og.rotate(r); og.imageSmoothingQuality = 'high'; og.drawImage(flat, -w / 2, -h / 2);
+    return out;
   } finally { URL.revokeObjectURL(url); }
 }
 // Rilegge le righe che sembrano di accordi ammettendo solo i caratteri degli accordi
@@ -974,10 +1085,11 @@ async function refineChordLines(worker, canvas, words){
       const { data } = await worker.recognize(c, {}, { blocks:true, text:true });
       const nw = collectWords(data).map(w => {
         const x0 = (w.x0 - pad) / sc, x1 = (w.x1 - pad) / sc, a = (w.y0 - pad) / sc + y0, b = (w.y1 - pad) / sc + y0;
-        return { t:w.t, x0, x1, y0:a, y1:b, yc:(a + b) / 2 };
+        return { t:w.t, cf:w.cf, x0, x1, y0:a, y1:b, yc:(a + b) / 2 };
       });
       const a = count(nw), b = count(L.orig);
-      if (a >= Math.max(1, nw.length * 0.6) && (a > b || nw.length <= L.orig.length)) L.nw = nw;
+      // la seconda lettura sostituisce la prima solo se questa aveva pezzi non riconosciuti
+      if (b < L.orig.length && a > b && a >= Math.max(1, nw.length * 0.6)) L.nw = nw;
     }
   } finally {
     await worker.setParameters({ tessedit_char_whitelist:'', tessedit_pageseg_mode:'6' });
@@ -992,18 +1104,25 @@ async function refineChordLines(worker, canvas, words){
 function collectWords(data){
   let words = (data.words || []).slice();
   if (!words.length) for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) words.push(...(l.words || []));
-  return words.filter(w => w.text && w.text.trim()).map(w => ({ t:w.text.trim(), x0:w.bbox.x0, x1:w.bbox.x1, y0:w.bbox.y0, y1:w.bbox.y1, yc:(w.bbox.y0 + w.bbox.y1) / 2 }));
+  return words.filter(w => w.text && w.text.trim()).map(w => ({ t:w.text.trim(), cf:w.confidence == null ? 100 : w.confidence, x0:w.bbox.x0, x1:w.bbox.x1, y0:w.bbox.y0, y1:w.bbox.y1, yc:(w.bbox.y0 + w.bbox.y1) / 2 }));
 }
 const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 function groupLines(words){
   const H = median(words.map(w => w.y1 - w.y0)) || 20;
+  // da sinistra a destra, ogni parola si attacca alla riga la cui ultima parola è alla stessa altezza:
+  // così una riga leggermente inclinata (foto un po' in prospettiva) resta intera
   const lines = [];
-  for (const w of [...words].sort((a, b) => a.yc - b.yc)){
-    const L = lines[lines.length - 1];
-    if (L && Math.abs(w.yc - L.yc) < H * 0.55){ L.words.push(w); L.yc = L.words.reduce((s, x) => s + x.yc, 0) / L.words.length; }
-    else lines.push({ words:[w], yc:w.yc });
+  for (const w of [...words].sort((a, b) => a.x0 - b.x0)){
+    let best = null, bd = H * 0.55;
+    for (const L of lines){
+      const t = L.words[L.words.length - 1];
+      if (t.x1 > w.x0 + H) continue;
+      const d = Math.abs(w.yc - t.yc); if (d < bd){ bd = d; best = L; }
+    }
+    if (best) best.words.push(w); else lines.push({ words:[w] });
   }
-  for (const L of lines) L.words.sort((a, b) => a.x0 - b.x0);
+  for (const L of lines) L.yc = L.words.reduce((s, x) => s + x.yc, 0) / L.words.length;
+  lines.sort((a, b) => a.yc - b.yc);
   return { lines, H };
 }
 /* Regole del coro per gli accordi letti dalla foto (spesso scritti a mano):
@@ -1030,11 +1149,18 @@ function ocrRoot(s){
   }
   return null;
 }
+// "sol-" / "SOL-" → "Sol-": nota italiana con l'iniziale maiuscola
+function capChord(t){
+  return t.replace(/^(do|re|mi|fa|sol|la|si)/i, m => m[0].toUpperCase() + m.slice(1).toLowerCase())
+          .replace(/\/(do|re|mi|fa|sol|la|si)/i, m => '/' + m[1].toUpperCase() + m.slice(2).toLowerCase());
+}
 function fixChord(raw){
   let t = String(raw).trim().replace(/^[(\[{'"`´.,:;]+|[)\]}'"`´.,:;]+$/g, '');
   if (!t || t.length > 9) return null;
   const ok = parseChord(t);
-  if (ok && (ok.nt === 'it' || t.length === 1 || !ocrRoot(t))) return t;   // già un accordo valido ("D0" invece è un Do)
+  if (ok && ok.nt === 'it') return capChord(t);
+  if (ok && (t.length === 1 || !ocrRoot(t))) return t;   // già un accordo valido ("D0" invece è un Do)
+  if (/^(\p{L})\1/iu.test(t) && t.length > 2) t = t.slice(1);   // "SSi-" → "Si-"
   t = t.replace(/[–—_~=−]/g, '-').replace(/^([S5$s][oO0])\/(?=$|[-+#b\d])/, '$1l');   // "So/" = Sol
   const sl = t.indexOf('/');
   if (sl > 0){
@@ -1059,18 +1185,21 @@ function annotateLine(L, H){
     }
     ws.push({ ...w, ch:fixChord(w.t) });
   }
-  L.words = ws;
+  // pezzetti corti letti con poca sicurezza (macchie, bordi del foglio): via
+  L.words = ws.filter(w => w.ch || !(w.cf < 40 && w.t.length <= 3));
+  if (!L.words.length){ L.chord = L.maybeChord = false; return L; }
   let ch = 0, other = 0, longw = 0, gaps = [];
-  ws.forEach((w, i) => {
-    if (i) gaps.push(w.x0 - ws[i-1].x1);
+  const ws2 = L.words;
+  ws2.forEach((w, i) => {
+    if (i) gaps.push(w.x0 - ws2[i-1].x1);
     if (w.ch) ch++;
     else if (IGNORE_RE.test(w.t) || !/[\p{L}\d]/u.test(w.t)) return;
     else { other++; if (/\p{L}{4,}/u.test(w.t)) longw++; }
   });
   const spread = gaps.length ? median(gaps) > H * 0.9 : true;
   // riga di accordi: niente parole vere, oppure pochi pezzi illeggibili ma ben distanziati
-  L.chord = ch > 0 && (other === 0 ? (spread || ch === ws.length) : (longw === 0 && spread && ch >= other));
-  L.maybeChord = !L.chord && spread && ws.length <= 10 && ws.every(w => w.ch || (w.t.length <= 4 && !/\p{L}{3,}/u.test(w.t)));
+  L.chord = ch > 0 && (other === 0 ? (spread || ch === ws2.length) : (longw === 0 && spread && ch >= other));
+  L.maybeChord = !L.chord && spread && ws2.length <= 10 && ws2.every(w => w.ch || (w.t.length <= 4 && !/\p{L}{3,}/u.test(w.t)));
   return L;
 }
 function ocrToChordPro(words){
@@ -1082,7 +1211,7 @@ function ocrToChordPro(words){
   const out = [];
   for (let i = 0; i < lines.length; i++){
     const L = lines[i];
-    if (i > 0 && L.yc - lines[i-1].yc > step * 1.75) out.push('');
+    if (i > 0 && (L.yc - lines[i-1].yc > step * 1.5 || sectionLabel(L.words.map(w => w.t).join(' ')))) out.push('');
     if (isCh(L)){
       const N = lines[i+1];
       if (N && !isCh(N) && N.yc - L.yc < step * 1.6 && !sectionLabel(N.words.map(w => w.t).join(' '))){
