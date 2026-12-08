@@ -205,7 +205,7 @@ const KEY = 'canti.v1';
 const MOMENTI = ['Ingresso','Atto penitenziale','Gloria','Salmo','Alleluia','Offertorio','Santo',
   'Mistero della fede','Padre nostro','Pace','Agnello di Dio','Comunione','Ringraziamento','Finale'];
 // Voci del menu "Adatto per" (il primo dei tre campi); gli altri due sono liberi.
-const ADATTO = ['Alleluia','Offertorio','Santo','Pace','Comunione','Pasqua','Natale'];
+const ADATTO = ['Inizio','Alleluia','Offertorio','Santo','Pace','Comunione','Pasqua','Pentecoste','Natale','Santi','Cresima'];
 // divide i tag di un canto nei tre campi "Adatto per"
 function splitAdatto(tags){
   const t = [...(tags || [])];
@@ -690,7 +690,7 @@ function route(){
 /* ---------- Home: elenco + ricerca ---------- */
 function viewHome(){
   const tags = [...new Set(allSongs().flatMap(s => s.tags || []))]
-    .sort((x, y) => (MOMENTI.indexOf(x) + 1 || 99) - (MOMENTI.indexOf(y) + 1 || 99) || x.localeCompare(y, 'it'));
+    .sort((x, y) => (ADATTO.indexOf(x) + 1 || 99) - (ADATTO.indexOf(y) + 1 || 99) || (MOMENTI.indexOf(x) + 1 || 99) - (MOMENTI.indexOf(y) + 1 || 99) || x.localeCompare(y, 'it'));
   app.innerHTML = header('Canti', '', '<button class="ib txt" data-act="new">＋ Nuovo</button>') +
     '<div class="search"><input id="q" type="search" placeholder="Cerca titolo, numero o parole del testo…" autocomplete="off" value="' + esc(homeQ) + '">' +
     '<div class="chips">' + ['', ...tags].map(t => '<button class="chip' + (t === homeTag ? ' on' : '') + '" data-act="tag" data-tag="' + esc(t) + '">' + (t ? esc(t) : 'Tutti') + '</button>').join('') + '</div></div>' +
