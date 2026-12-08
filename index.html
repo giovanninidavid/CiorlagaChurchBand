@@ -887,12 +887,25 @@ function readForm(){
 /* ---------- Scalette ---------- */
 function nextSunday(){ const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7)); return d.toISOString().slice(0, 10); }
 const fmtDate = iso => { try { return new Date(iso + 'T12:00').toLocaleDateString('it-IT', { weekday:'short', day:'numeric', month:'short' }); } catch(e){ return iso; } };
+const OCCASIONI = ['Ordinario','Natale','Pasqua','Matrimonio','Battesimo','Funerale','Santi','Giovedì Santo','Venerdì Santo','Sabato Santo'];
+let setOcc = '';
 function viewSets(){
-  const sets = [...state.sets].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const by = state.prefs.setSort === 'az' ? 'az' : 'date';
+  const used = OCCASIONI.filter(o => state.sets.some(x => x.occ === o));
+  if (setOcc && !used.includes(setOcc)) setOcc = '';
+  const sets = state.sets.filter(x => !setOcc || x.occ === setOcc).sort(by === 'az'
+    ? (a, b) => a.name.localeCompare(b.name, 'it', { numeric:true }) || (b.date || '').localeCompare(a.date || '')
+    : (a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name, 'it'));
   app.innerHTML = header('Scalette', '', '<button class="ib txt" data-act="newset">＋ Nuova</button>') +
-    '<div class="wrap"><ul class="list">' + (sets.length ? sets.map(s =>
-      '<li class="item" data-act="openset" data-id="' + s.id + '"><div class="num">' + s.items.length + '</div><div class="bd"><div class="t">' + esc(s.name) + '</div><div class="s">' +
-      esc((s.date ? fmtDate(s.date) + ' · ' : '') + s.items.map(i => (songById(i.songId) || {}).title).filter(Boolean).join(', ')) + '</div></div></li>').join('')
+    '<div class="wrap">' + (state.sets.length > 1 || used.length ? '<div class="chips" style="padding-top:0">' +
+      '<button class="chip' + (by === 'date' ? ' on' : '') + '" data-act="setsort" data-by="date">Per data</button>' +
+      '<button class="chip' + (by === 'az' ? ' on' : '') + '" data-act="setsort" data-by="az">A–Z</button>' +
+      (used.length ? '<span style="border-left:1px solid var(--line);margin:0 2px"></span>' + ['', ...used].map(o => '<button class="chip' + (o === setOcc ? ' on' : '') + '" data-act="setocc" data-occ="' + esc(o) + '">' + (o ? esc(o) : 'Tutte') + '</button>').join('') : '') +
+      '</div>' : '') +
+    '<ul class="list">' + (sets.length ? sets.map(s =>
+      '<li class="item" data-act="openset" data-id="' + s.id + '"><div class="num">' + s.items.length + '</div><div class="bd"><div class="t">' + esc(s.name) + (s.occ ? ' <span class="badge">' + esc(s.occ) + '</span>' : '') + '</div><div class="s">' +
+      esc([s.date ? fmtDate(s.date) : '', s.items.map(i => (songById(i.songId) || {}).title).filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'Vuota') + '</div></div>' +
+      '<button class="ib" data-act="delsetl" data-id="' + s.id + '" aria-label="Elimina scaletta" style="color:var(--muted)">🗑</button></li>').join('')
       : '<div class="empty">Nessuna scaletta.<br>Creane una per la prossima messa con “＋ Nuova”.</div>') + '</ul></div>';
 }
 function newSet(){
@@ -909,6 +922,7 @@ function viewSet(id){
     '<div class="wrap">' +
     '<div class="row"><label class="f"><span>Nome</span><input id="s_name" value="' + esc(s.name) + '"></label>' +
     '<label class="f" style="flex:.7"><span>Data</span><input id="s_date" type="date" value="' + esc(s.date || '') + '"></label></div>' +
+    '<label class="f"><span>Occasione</span><select id="s_occ"><option value="">—</option>' + OCCASIONI.map(o => '<option' + (o === s.occ ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select></label>' +
     '<div id="items">' + s.items.map((it, i) => {
       const so = songById(it.songId);
       const k = so ? fmtChord(so.key || firstChord(so.body), it.shift || 0, state.prefs.notation) : '';
@@ -926,6 +940,7 @@ function viewSet(id){
   const upd = () => { s.name = document.getElementById('s_name').value.trim() || 'Scaletta'; s.date = document.getElementById('s_date').value; save(); document.querySelector('.top h1').textContent = s.name; };
   document.getElementById('s_name').addEventListener('change', upd);
   document.getElementById('s_date').addEventListener('change', upd);
+  document.getElementById('s_occ').addEventListener('change', e => { if (e.target.value) s.occ = e.target.value; else delete s.occ; save(); });
   app.querySelectorAll('select[data-act="moment"]').forEach(sel => sel.addEventListener('change', () => { s.items[+sel.dataset.i].moment = sel.value; save(); }));
 }
 function pickSong(cb){
@@ -1935,6 +1950,9 @@ const ACT = {
   },
   newset: () => { const s = newSet(); location.hash = '#set-' + s.id; },
   openset: el => { location.hash = '#set-' + el.dataset.id; },
+  setsort: el => { state.prefs.setSort = el.dataset.by; save(); viewSets(); },
+  setocc: el => { setOcc = el.dataset.occ; viewSets(); },
+  delsetl: el => { const st = setById(el.dataset.id); if (st) askConfirm('Eliminare la scaletta “' + st.name + '”?', 'Elimina scaletta', () => { state.sets = state.sets.filter(x => x !== st); save(); viewSets(); }); },
   play: el => { const s = cur.set; if (!s.items.length){ toast('Aggiungi prima qualche canto'); return; } location.hash = '#play-' + s.id + '-' + (+el.dataset.i || 0); },
   mv: el => {
     const s = cur.set, i = +el.dataset.i, j = i + (+el.dataset.d);
