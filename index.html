@@ -151,6 +151,14 @@ h2.mt{font-size:16px;margin:18px 0 8px}
 .hint{font-size:13px;color:var(--muted);margin:6px 0 12px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:var(--shadow)}
 .card h2{margin:0 0 8px;font-size:16px}
+.doubts{border:1px solid #e0a100;background:color-mix(in srgb,#e0a100 10%,var(--surface));border-radius:12px;padding:10px 12px;margin-bottom:12px}
+.doubts .hint{margin:4px 0 8px}
+.dbt{border-top:1px solid var(--line);padding:10px 0 4px}
+.dbt img{display:block;max-width:100%;border-radius:8px;margin:6px 0;background:#fff}
+.dbtn{font-weight:700;color:#b07d00}
+.dbt .notes{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.dbt .row{display:flex;gap:8px;align-items:center}
+.dbt .dbtv{flex:1;min-width:0;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:16px}
 .banner{background:var(--surface2);border:1px solid var(--accent);border-radius:12px;padding:10px 12px;font-size:14px;margin-bottom:12px}
 details.photo{margin-bottom:12px}
 details.photo img{max-width:100%;border-radius:10px;border:1px solid var(--line);margin-top:8px}
@@ -826,6 +834,7 @@ function viewEdit(id){
   app.innerHTML = header(isNew ? 'Nuovo canto' : 'Modifica', backBtn, '<button class="ib txt" data-act="savesong">Salva</button>') +
     '<div class="wrap">' +
     (fromScan ? '<div class="banner"><b>Testo riconosciuto dalla foto.</b> Controllalo e correggi gli errori prima di salvare: l’OCR può sbagliare soprattutto gli accordi.</div>' +
+      doubtsPanel(draft.doubts) +
       (draft.img ? '<details class="photo"><summary>Mostra la foto originale</summary><img src="' + draft.img + '" alt="Foto scansionata"></details>' : '') : '') +
     (!isNew && origin(s.id) !== 'personale' ? '<div class="banner">Questo canto fa parte dell’<b>archivio comune</b> del coro. Le modifiche che salvi restano solo sul tuo telefono; per cambiarlo per tutti avvisa chi gestisce l’archivio.</div>' : '') +
     '<label class="f"><span>Titolo</span><input id="e_title" value="' + esc(s.title) + '" placeholder="Es. Luce del mattino"></label>' +
@@ -847,10 +856,32 @@ function viewEdit(id){
     '</div>';
   draft = null;
 }
+const NOTES_IT = ['Do','Re','Mi','Fa','Sol','La','Si'];
+function doubtsPanel(ds){
+  if (!ds || !ds.length) return '';
+  return '<div class="doubts" id="doubts"><b>Accordi da controllare (' + ds.length + ')</b>' +
+    '<p class="hint">Qui l’app non è sicura. Nel testo il punto è segnato con <code>‹?1›</code>, <code>‹?2›</code>…: scegli l’accordo e tocca <b>Inserisci</b>, oppure <b>Scarta</b>.</p>' +
+    ds.map(d => '<div class="dbt" data-n="' + d.n + '">' +
+      '<div class="dbth"><span class="dbtn">‹?' + d.n + '›</span> letto: <code>' + esc(d.t) + '</code></div>' +
+      (d.img ? '<img src="' + d.img + '" alt="Pezzo di foto">' : '') +
+      '<div class="notes">' + NOTES_IT.map(r => '<button class="chip" data-act="dbtnote" data-r="' + r + '">' + r + '</button>').join('') + '</div>' +
+      '<div class="row"><input class="dbtv" value="' + esc(d.guess) + '" aria-label="Accordo" autocapitalize="off" spellcheck="false">' +
+      '<button class="btn" data-act="dbtok">Inserisci</button><button class="btn sec" data-act="dbtno">Scarta</button></div></div>').join('') + '</div>';
+}
+function doubtDone(item, repl){
+  const n = item.dataset.n, ta = document.getElementById('e_body');
+  ta.value = ta.value.split('‹?' + n + '›').join(repl);
+  item.remove();
+  const box = document.getElementById('doubts');
+  if (box && !box.querySelector('.dbt')) box.remove();
+  else if (box) box.querySelector('b').textContent = 'Accordi da controllare (' + box.querySelectorAll('.dbt').length + ')';
+  if (document.getElementById('pv').innerHTML) ACT.preview();
+}
 function readForm(){
   const v = id => document.getElementById(id).value.trim();
   return { title:v('e_title'), num:v('e_num'), key:v('e_key'), author:v('e_author'),
-    tags:[...new Set([v('e_ad1'), ...v('e_ad2').split(','), ...v('e_ad3').split(',')].map(x => x.trim()).filter(Boolean))], body:document.getElementById('e_body').value.replace(/\s+$/, '') };
+    tags:[...new Set([v('e_ad1'), ...v('e_ad2').split(','), ...v('e_ad3').split(',')].map(x => x.trim()).filter(Boolean))],
+    body:document.getElementById('e_body').value.replace(/‹\?\d+›/g, '').replace(/[ \t]+$/gm, '').replace(/\s+$/, '') };
 }
 
 /* ---------- Scalette ---------- */
@@ -1250,7 +1281,7 @@ function annotateLine(L, H){
   return L;
 }
 function ocrToChordPro(words){
-  const g = groupLines(cleanWords(words)), H = g.H;
+  const g = groupLines(cleanWords(words)), H = g.H; ocrH = H;
   g.lines.forEach(L => annotateLine(L, H));
   const lines = g.lines.filter(L => L.words.length);
   const isCh = L => L.chord;
@@ -1264,13 +1295,47 @@ function ocrToChordPro(words){
       const N = lines[i+1];
       if (N && !isCh(N) && N.yc - L.yc < step * 1.6 && !sectionLabel(N.words.map(w => w.t).join(' '))){
         out.push(mergeOcr(L, N)); i++;
-      } else { const cs = L.words.filter(w => w.ch).map(w => '[' + itChord(w.ch) + ']'); if (cs.length) out.push(cs.join(' ')); }
+      } else { const cs = L.words.map(w => w.ch ? '[' + itChord(w.ch) + ']' : isDoubt(w) ? doubtMark(w) : null).filter(Boolean); if (cs.length) out.push(cs.join(' ')); }
       continue;
     }
     const txt = L.words.map(w => w.t).join(' ');
     out.push(sectionLabel(txt) || txt);
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+/* Accordi dubbi: un pezzo sulla riga degli accordi che non è un accordo italiano valido (es. "to").
+   Nel testo resta un segnaposto ‹?1› e dopo la scansione l'app chiede cosa metterci. */
+let ocrDoubts = null, ocrCanvas = null, ocrH = 20;
+const isDoubt = w => !w.ch && !IGNORE_RE.test(w.t) && /[\p{L}\d]/u.test(w.t) && w.t.length <= 6;
+function lev(a, b){
+  const d = Array.from({ length:a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i-1][j] + 1, d[i][j-1] + 1, d[i-1][j-1] + (a[i-1] === b[j-1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+function guessChord(t){
+  const m = String(t).match(/^([^-+#\d\/]*)(.*)$/), core = m[1].toLowerCase().replace(/0/g, 'o').replace(/[1|!]/g, 'l').replace(/5/g, 's');
+  let best = 'Do', bd = Infinity;
+  for (const r of ['Do','Re','Mi','Fa','Sol','La','Si']){ const d = lev(core, r.toLowerCase()); if (d < bd){ bd = d; best = r; } }
+  const suf = m[2].replace(/[^-+#\d\/]/g, '');
+  return parseChord(best + suf) ? best + suf : best;
+}
+function doubtMark(w){
+  if (!ocrDoubts) return null;
+  const n = ocrDoubts.length + 1, H = ocrH;
+  let img = '';
+  if (ocrCanvas){
+    // pezzetto di foto: l'accordo dubbio con un po' di testo sotto, per capire dov'è
+    const x0 = Math.max(0, w.x0 - H * 3), x1 = Math.min(ocrCanvas.width, w.x1 + H * 3);
+    const y0 = Math.max(0, w.y0 - H * 0.6), y1 = Math.min(ocrCanvas.height, w.y1 + H * 2);
+    const sc = Math.min(2, 110 / Math.max(1, y1 - y0)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round((x1 - x0) * sc)); c.height = Math.max(1, Math.round((y1 - y0) * sc));
+    c.getContext('2d').drawImage(ocrCanvas, x0, y0, x1 - x0, y1 - y0, 0, 0, c.width, c.height);
+    try { img = c.toDataURL('image/jpeg', .8); } catch(e){}
+  }
+  ocrDoubts.push({ n, t:w.t, img, guess:guessChord(w.t) });
+  return '‹?' + n + '›';
 }
 function mergeOcr(chL, lyL){
   // posizione orizzontale di ogni carattere del testo, stimata dai riquadri delle parole
@@ -1284,8 +1349,9 @@ function mergeOcr(chL, lyL){
   const charW = median(cw) || 10, end = lyL.words[lyL.words.length - 1].x1;
   const pos = [];
   for (const w of chL.words){
-    if (!w.ch) continue;     // tra [] solo accordi italiani validi: i pezzi non riconosciuti si scartano
-    const c = itChord(w.ch);
+    // tra [] solo accordi italiani validi; un pezzo dubbio diventa un segnaposto ‹?n› da controllare
+    const c = w.ch ? '[' + itChord(w.ch) + ']' : isDoubt(w) ? doubtMark(w) : null;
+    if (!c) continue;
     let idx;
     if (w.x0 >= end) idx = s.length + Math.max(1, Math.round((w.x0 - end) / charW));
     else {
@@ -1297,7 +1363,7 @@ function mergeOcr(chL, lyL){
     pos.push([idx, c, w.x0]);
   }
   pos.sort((a, b) => b[0] - a[0] || b[2] - a[2]);
-  for (const [i, c] of pos){ if (i > s.length) s = s.padEnd(i, ' '); s = s.slice(0, i) + '[' + c + ']' + s.slice(i); }
+  for (const [i, c] of pos){ if (i > s.length) s = s.padEnd(i, ' '); s = s.slice(0, i) + c + s.slice(i); }
   return s.replace(/\s+$/, '');
 }
 async function runScan(files){
@@ -1308,6 +1374,7 @@ async function runScan(files){
   const th = document.getElementById('thumbs'); th.innerHTML = '';
   try {
     const parts = []; let firstImg = null;
+    ocrDoubts = [];
     ocrStatus('Preparo le immagini…', 0);
     const worker = await getWorker();
     for (let i = 0; i < files.length; i++){
@@ -1322,7 +1389,9 @@ async function runScan(files){
       const { data } = await worker.recognize(c, {}, { blocks:true, text:true });
       let words = collectWords(data);
       try { words = await refineChordLines(worker, c, words); } catch(e){ console.warn('rilettura accordi', e); }
+      ocrCanvas = c;
       parts.push(words.length ? ocrToChordPro(words) : (data.text || '').trim());
+      ocrCanvas = null;
     }
     const body = parts.filter(Boolean).join('\n\n');
     if (!body){ ocrStatus('Non ho trovato testo nella foto. Riprova con più luce, inquadrando il foglio dritto.', 0); return; }
@@ -1331,13 +1400,15 @@ async function runScan(files){
     const lines = body.split('\n'); let title = '';
     if (lines[0] && !/[\[{]/.test(lines[0]) && lines[0].length < 60){ title = lines[0].trim(); lines.shift(); }
     const b2 = lines.join('\n').trim();
-    draft = { fromScan:true, title: title.charAt(0) + title.slice(1).toLowerCase(), body:b2, key:'', img:firstImg };
+    // tengo solo i dubbi rimasti nel testo (il titolo tolto non ne ha)
+    const doubts = ocrDoubts.filter(d => b2.includes('‹?' + d.n + '›'));
+    draft = { fromScan:true, title: title.charAt(0) + title.slice(1).toLowerCase(), body:b2, key:'', img:firstImg, doubts };
     location.hash = '#edit-new';
   } catch(e){
     console.error(e);
     ocrStatus('Errore: ' + (e && e.message ? e.message : e), 0);
   } finally {
-    ocrBusy = false; cur.page = '';
+    ocrBusy = false; cur.page = ''; ocrDoubts = null; ocrCanvas = null;
     document.querySelectorAll('[data-scanbtn]').forEach(b => b.disabled = false);
   }
 }
@@ -1778,6 +1849,17 @@ const ACT = {
       toast('Aggiunto a “' + set.name + '”');
     });
   },
+  dbtnote: el => {
+    const inp = el.closest('.dbt').querySelector('.dbtv'), p = parseChord(inp.value.trim());
+    inp.value = el.dataset.r + (p ? p.suf : '');      // cambia la nota, tiene "-", "7"…
+  },
+  dbtok: el => {
+    const item = el.closest('.dbt'), v = item.querySelector('.dbtv').value.trim();
+    const c = fixChord(v);
+    if (!c){ toast('“' + v + '” non è un accordo italiano (Do Re Mi Fa Sol La Si con - + b # 7…)'); return; }
+    doubtDone(item, '[' + itChord(c) + ']');
+  },
+  dbtno: el => doubtDone(el.closest('.dbt'), ''),
   savesong: () => {
     const f = readForm();
     if (!f.title){ toast('Inserisci il titolo'); document.getElementById('e_title').focus(); return; }
