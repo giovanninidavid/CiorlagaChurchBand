@@ -1194,6 +1194,8 @@ function ocrRoot(s){
   }
   return null;
 }
+// accordo letto dalla foto → sempre in notazione italiana ("A7" → "La7")
+function itChord(c){ const p = parseChord(c); return p && p.nt === 'en' ? fmtChord(c, 0, 'it') : c; }
 // "sol-" / "SOL-" → "Sol-": nota italiana con l'iniziale maiuscola
 function capChord(t){
   return t.replace(/^(do|re|mi|fa|sol|la|si)/i, m => m[0].toUpperCase() + m.slice(1).toLowerCase())
@@ -1262,7 +1264,7 @@ function ocrToChordPro(words){
       const N = lines[i+1];
       if (N && !isCh(N) && N.yc - L.yc < step * 1.6 && !sectionLabel(N.words.map(w => w.t).join(' '))){
         out.push(mergeOcr(L, N)); i++;
-      } else out.push(L.words.filter(w => w.ch || !IGNORE_RE.test(w.t)).map(w => '[' + (w.ch || w.t) + ']').join(' '));
+      } else { const cs = L.words.filter(w => w.ch).map(w => '[' + itChord(w.ch) + ']'); if (cs.length) out.push(cs.join(' ')); }
       continue;
     }
     const txt = L.words.map(w => w.t).join(' ');
@@ -1282,8 +1284,8 @@ function mergeOcr(chL, lyL){
   const charW = median(cw) || 10, end = lyL.words[lyL.words.length - 1].x1;
   const pos = [];
   for (const w of chL.words){
-    if (!w.ch && IGNORE_RE.test(w.t)) continue;
-    const c = w.ch || w.t;   // pezzo non riconosciuto: lo lascio tra [] da correggere
+    if (!w.ch) continue;     // tra [] solo accordi italiani validi: i pezzi non riconosciuti si scartano
+    const c = itChord(w.ch);
     let idx;
     if (w.x0 >= end) idx = s.length + Math.max(1, Math.round((w.x0 - end) / charW));
     else {
