@@ -1752,7 +1752,16 @@ function viewSettings(){
   const opt = (v, l, curv) => '<option value="' + v + '"' + (v === curv ? ' selected' : '') + '>' + l + '</option>';
   const nPers = state.songs.filter(x => !isShared(x.id)).length;
   let used = 0; try { used = (localStorage.getItem(KEY) || '').length; } catch(e) {}
+  const all = allSongs(), cnt = {};
+  all.forEach(x => [...new Set(x.tags || [])].forEach(t => { cnt[t] = (cnt[t] || 0) + 1; }));
+  const nNo = all.filter(x => !(x.tags || []).length).length;
+  const tagOrd = Object.keys(cnt).sort((x, y) => (ADATTO.indexOf(x) + 1 || 99) - (ADATTO.indexOf(y) + 1 || 99) || (MOMENTI.indexOf(x) + 1 || 99) - (MOMENTI.indexOf(y) + 1 || 99) || x.localeCompare(y, 'it'));
   app.innerHTML = header('Opzioni') + '<div class="wrap">' +
+    '<div class="card"><h2>Canti nell’archivio: ' + all.length + '</h2>' +
+    '<p class="hint" style="margin-top:0">Quanti canti ci sono per ogni categoria (un canto può stare in più categorie). Tocca una categoria per vedere i canti.</p>' +
+    '<div class="chips" style="flex-wrap:wrap;overflow:visible">' +
+    tagOrd.map(t => '<button class="chip" data-act="gotag" data-tag="' + esc(t) + '">' + esc(t) + ' <b>' + cnt[t] + '</b></button>').join('') +
+    (nNo ? '<span class="chip" style="opacity:.7">Senza categoria <b>' + nNo + '</b></span>' : '') + '</div></div>' +
     '<div class="card"><h2>Aspetto</h2>' +
     '<label class="f"><span>Tema</span><select id="o_theme">' + opt('auto', 'Automatico (come il telefono)', p.theme) + opt('light', 'Chiaro', p.theme) + opt('dark', 'Scuro', p.theme) + '</select></label>' +
     '<label class="f"><span>Notazione accordi</span><select id="o_nt">' + opt('orig', 'Come sono scritti', p.notation) + opt('it', 'Italiana (Do Re Mi)', p.notation) + opt('en', 'Anglosassone (C D E)', p.notation) + '</select></label></div>' +
@@ -1873,6 +1882,7 @@ const ACT = {
     }
   },
   undopending: () => { state.pendingRemove = []; save(); renderResults(); toast('Nessun canto verrà tolto'); },
+  gotag: el => { homeTag = el.dataset.tag; homeQ = ''; location.hash = '#home'; },
   tag: el => { homeTag = el.dataset.tag; document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === el)); renderResults(); },
   edit: () => { location.hash = '#edit-' + cur.song.id; },
   tr: el => {
