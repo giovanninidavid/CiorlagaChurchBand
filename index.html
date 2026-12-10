@@ -955,7 +955,8 @@ function viewSet(id){
     (s.items.length ? '' : '<div class="empty" style="padding:20px">La scaletta è vuota.</div>') +
     '<div class="btns"><button class="btn" data-act="additem">＋ Aggiungi canto</button><button class="btn sec" data-act="shareset">Condividi elenco</button></div>' +
     (state.prefs.admin ? '<div class="card" style="margin-top:20px"><label class="hint" style="display:flex;gap:10px;align-items:flex-start;color:var(--text);margin:0"><input type="checkbox" id="s_coro" style="width:20px;height:20px;accent-color:var(--accent);flex:none"' + (s.coro ? ' checked' : '') + '>' +
-      '<span><b>Scaletta del coro</b>: la vedono tutti. Arriva sui telefoni quando carichi l’archivio su GitHub da <a href="#merge">Gestisci l’archivio</a>.</span></label>' +
+      '<span><b>Scaletta del coro</b>: la vedono tutti dopo che l’hai pubblicata.</span></label>' +
+      (s.coro ? '<div class="btns" style="margin-top:10px"><button class="btn" data-act="pubsets">☁️ Pubblica per il coro</button></div>' : '') +
       (extra ? '<p class="hint" style="margin-bottom:0">⚠️ ' + extra + (extra === 1 ? ' canto di questa scaletta è' : ' canti di questa scaletta sono') + ' solo sul tuo telefono: gli altri non ' + (extra === 1 ? 'lo vedranno' : 'li vedranno') + ' finché non li aggiungi all’archivio comune.</p>' : '') + '</div>' : '') +
     '<div class="btns" style="margin-top:24px"><button class="btn dng" data-act="delset">Elimina scaletta</button></div></div>';
   const coro = document.getElementById('s_coro');
@@ -2006,6 +2007,13 @@ const ACT = {
   setsort: el => { state.prefs.setSort = el.dataset.by; save(); viewSets(); },
   setocc: el => { setOcc = el.dataset.occ; viewSets(); },
   delsetl: el => { const st = setById(el.dataset.id); if (st && isLocalSet(st)) askConfirm('Eliminare la scaletta “' + st.name + '”?' + (st.coro ? ' È una scaletta del coro: sparisce per tutti quando carichi l’archivio su GitHub.' : ''), 'Elimina scaletta', () => { forgetSet(st); viewSets(); }); },
+  pubsets: async () => {
+    merge = { sources:[], items:[], same:0, remove:new Set() };   // solo le scalette: i canti restano come sono
+    const r = mergeResult();
+    if (!r.nSets){ merge = null; toast('Le scalette del coro sono già pubblicate ✓'); return; }
+    toast('Pubblico le scalette del coro…', 2500);
+    await mergeMake('upload');
+  },
   copyset: () => { const c = Object.assign(cleanSet(cur.set), { id:uid(), name:cur.set.name }); state.sets.push(c); save(); toast('Copiata tra le tue scalette'); location.hash = '#set-' + c.id; },
   play: el => { const s = cur.set; if (!s.items.length){ toast('Aggiungi prima qualche canto'); return; } location.hash = '#play-' + s.id + '-' + (+el.dataset.i || 0); },
   mv: el => {
