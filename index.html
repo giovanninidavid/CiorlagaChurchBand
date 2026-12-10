@@ -557,7 +557,7 @@ function searchSongs(q, tag){
   const nq = norm(q).trim(), terms = nq.split(/\s+/).filter(Boolean);
   let res = [];
   for (const s of allSongs()){
-    if (tag && !(s.tags || []).includes(tag)) continue;
+    if (tag === '__none' ? (s.tags || []).length : (tag && !(s.tags || []).includes(tag))) continue;
     if (!terms.length){ res.push([0, s]); continue; }
     const t = norm(s.title), ly = norm(plain(s.body)).replace(/\s+/g, ' '), meta = norm((s.tags || []).join(' ') + ' ' + (s.author || ''));
     let score = 0, ok = true;
@@ -693,7 +693,7 @@ function viewHome(){
     .sort((x, y) => (ADATTO.indexOf(x) + 1 || 99) - (ADATTO.indexOf(y) + 1 || 99) || (MOMENTI.indexOf(x) + 1 || 99) - (MOMENTI.indexOf(y) + 1 || 99) || x.localeCompare(y, 'it'));
   app.innerHTML = header('Canti', '', '<button class="ib txt" data-act="new">＋ Nuovo</button>') +
     '<div class="search"><input id="q" type="search" placeholder="Cerca titolo, numero o parole del testo…" autocomplete="off" value="' + esc(homeQ) + '">' +
-    '<div class="chips">' + ['', ...tags].map(t => '<button class="chip' + (t === homeTag ? ' on' : '') + '" data-act="tag" data-tag="' + esc(t) + '">' + (t ? esc(t) : 'Tutti') + '</button>').join('') + '</div></div>' +
+    '<div class="chips">' + ['', ...tags, ...(allSongs().some(s => !(s.tags || []).length) ? ['__none'] : [])].map(t => '<button class="chip' + (t === homeTag ? ' on' : '') + '" data-act="tag" data-tag="' + esc(t) + '">' + (t === '__none' ? 'Senza categoria' : t ? esc(t) : 'Tutti') + '</button>').join('') + '</div></div>' +
     '<div class="wrap" style="padding-top:4px"><div id="lockbox"></div><div id="pendbox"></div><ul class="list" id="res"></ul></div>';
   const q = document.getElementById('q');
   q.addEventListener('input', () => { homeQ = q.value; renderResults(); });
@@ -1761,7 +1761,7 @@ function viewSettings(){
     '<p class="hint" style="margin-top:0">Quanti canti ci sono per ogni categoria (un canto può stare in più categorie). Tocca una categoria per vedere i canti.</p>' +
     '<div class="chips" style="flex-wrap:wrap;overflow:visible">' +
     tagOrd.map(t => '<button class="chip" data-act="gotag" data-tag="' + esc(t) + '">' + esc(t) + ' <b>' + cnt[t] + '</b></button>').join('') +
-    (nNo ? '<span class="chip" style="opacity:.7">Senza categoria <b>' + nNo + '</b></span>' : '') + '</div></div>' +
+    (nNo ? '<button class="chip" data-act="gotag" data-tag="__none">Senza categoria <b>' + nNo + '</b></button>' : '') + '</div></div>' +
     '<div class="card"><h2>Aspetto</h2>' +
     '<label class="f"><span>Tema</span><select id="o_theme">' + opt('auto', 'Automatico (come il telefono)', p.theme) + opt('light', 'Chiaro', p.theme) + opt('dark', 'Scuro', p.theme) + '</select></label>' +
     '<label class="f"><span>Notazione accordi</span><select id="o_nt">' + opt('orig', 'Come sono scritti', p.notation) + opt('it', 'Italiana (Do Re Mi)', p.notation) + opt('en', 'Anglosassone (C D E)', p.notation) + '</select></label></div>' +
