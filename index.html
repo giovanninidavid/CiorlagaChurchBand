@@ -205,7 +205,8 @@ const KEY = 'canti.v1';
 const MOMENTI = ['Ingresso','Atto penitenziale','Gloria','Salmo','Alleluia','Offertorio','Santo',
   'Mistero della fede','Padre nostro','Pace','Agnello di Dio','Comunione','Ringraziamento','Finale'];
 // Voci del menu "Adatto per" (il primo dei tre campi); gli altri due sono liberi.
-const ADATTO = ['Inizio','Gloria','Alleluia','Offertorio','Santo','Pace','Comunione','Pasqua','Pentecoste','Natale','Santi','Mariano','Battesimo','Cresima','Matrimonio'];
+const ADATTO = ['Inizio','Atto penitenziale','Gloria','Salmo','Alleluia','Credo','Offertorio','Santo','Padre nostro','Pace','Agnello di Dio','Comunione','Ringraziamento','Finale',
+  'Avvento','Natale','Quaresima','Pasqua','Pentecoste','Santi','Mariano','Battesimo','Prima Comunione','Cresima','Matrimonio','Funerale'];
 // divide i tag di un canto nei tre campi "Adatto per"
 function splitAdatto(tags){
   const t = [...(tags || [])];
