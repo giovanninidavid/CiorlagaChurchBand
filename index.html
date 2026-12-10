@@ -253,6 +253,8 @@ const SEED = [
 const SEED_IDS = SEED.map(x => x.id);
 const cleanSong = x => ({ id:String(x.id || uid()), num:String(x.num || ''), title:String(x.title || 'Senza titolo'), author:String(x.author || ''),
   key:String(x.key || ''), tags:Array.isArray(x.tags) ? x.tags.map(String).filter(Boolean) : [], body:String(x.body || '') });
+const cleanSet = x => Object.assign({ id:String(x.id || uid()), name:String(x.name || 'Scaletta'), date:String(x.date || '') }, x.occ ? { occ:String(x.occ) } : {},
+  { items:(Array.isArray(x.items) ? x.items : []).filter(i => i && i.songId).map(i => ({ songId:String(i.songId), moment:String(i.moment || ''), shift:+i.shift || 0 })) });
 function load(){
   let s = null;
   try { s = JSON.parse(localStorage.getItem(KEY)); } catch(e) {}
@@ -260,13 +262,15 @@ function load(){
   s.sets = s.sets || [];
   s.prefs = Object.assign({ fs:19, theme:'auto', notation:'orig', chords:true, speed:4 }, s.prefs || {});
   s.shifts = s.shifts || {};
-  s.pendingRemove = Array.isArray(s.pendingRemove) ? s.pendingRemove : [];   // canti comuni da togliere al prossimo canti.json
+  s.pendingRemove = Array.isArray(s.pendingRemove) ? s.pendingRemove : [];
+  s.setGone = Array.isArray(s.setGone) ? s.setGone : [];   // scalette del coro tolte da chi gestisce l'archivio (fino al prossimo caricamento)   // canti comuni da togliere al prossimo canti.json
   for (const x of s.songs) if (x.shift){ s.shifts[x.id] = x.shift; delete x.shift; }
   if (!s.shared || !Array.isArray(s.shared.songs)) {
-    s.shared = { updated:'', songs: SEED.map(cleanSong) };   // usato finché non arriva canti.json
+    s.shared = { updated:'', songs: SEED.map(cleanSong), sets: [] };   // usato finché non arriva canti.json
     // versioni precedenti: i canti di esempio erano tra quelli personali
     s.songs = s.songs.filter(x => !SEED_IDS.includes(x.id));
   }
+  if (!Array.isArray(s.shared.sets)) s.shared.sets = [];
   return s;
 }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
@@ -391,13 +395,18 @@ function applyShared(data){
   if (!songs.length) return null;
   const changed = JSON.stringify(songs) !== JSON.stringify(state.shared.songs);
   const bk = data.backup && Array.isArray(data.backup.songs) ? { date:String(data.backup.date || ''), songs:data.backup.songs.filter(x => x && typeof x.body === 'string').map(cleanSong) } : null;
-  state.shared = { updated: String(data.updated || ''), rev: +data.rev || 0, songs, backup: bk };
+  const sets = (Array.isArray(data.sets) ? data.sets : []).filter(x => x && Array.isArray(x.items)).map(cleanSet);
+  const setsChanged = JSON.stringify(sets) !== JSON.stringify((state.shared.sets || []).map(cleanSet));
+  state.shared = { updated: String(data.updated || ''), rev: +data.rev || 0, songs, backup: bk, sets };
+  // chi gestisce l'archivio tiene una copia modificabile delle scalette del coro
+  state.setGone = state.setGone.filter(id => sets.some(x => x.id === id));
+  if (state.prefs.admin) for (const x of sets) if (!state.sets.some(y => y.id === x.id) && !state.setGone.includes(x.id)) state.sets.push(Object.assign(cleanSet(x), { coro:true }));
   state.pendingRemove = state.pendingRemove.filter(id => songs.some(x => x.id === id));   // già tolti dall'archivio caricato
   // le copie personali identiche alla versione comune non servono più
   const byId = new Map(songs.map(x => [x.id, x]));
   state.songs = state.songs.filter(x => !(byId.has(x.id) && sameSong(x, byId.get(x.id))));
   save();
-  return changed;
+  return changed || setsChanged;
 }
 function refreshCurrentView(){
   const h = location.hash.slice(1);
@@ -406,7 +415,12 @@ function refreshCurrentView(){
   else if (h === 'sets') viewSets();
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastSync > 5 * 60 * 1000) refreshShared(); });
-const setById = id => state.sets.find(s => s.id === id);
+const setById = id => state.sets.find(s => s.id === id) || (state.shared.sets || []).find(s => s.id === id);
+const isLocalSet = s => state.sets.includes(s);
+// scalette visibili: le mie + quelle del coro che non ho già tra le mie
+const allSets = () => [...state.sets, ...(state.shared.sets || []).filter(x => !state.sets.some(y => y.id === x.id))];
+const isCoroSet = s => !!s.coro || !isLocalSet(s);
+function forgetSet(st){ if (st.coro && (state.shared.sets || []).some(x => x.id === st.id) && !state.setGone.includes(st.id)) state.setGone.push(st.id); state.sets = state.sets.filter(x => x !== st); save(); }
 
 /* ============================================================
    Accordi: riconoscimento, trasposizione, notazione
@@ -892,21 +906,22 @@ const OCCASIONI = ['Ordinario','Natale','Pasqua','Matrimonio','Battesimo','Funer
 let setOcc = '';
 function viewSets(){
   const by = state.prefs.setSort === 'az' ? 'az' : 'date';
-  const used = OCCASIONI.filter(o => state.sets.some(x => x.occ === o));
+  const all = allSets();
+  const used = OCCASIONI.filter(o => all.some(x => x.occ === o));
   if (setOcc && !used.includes(setOcc)) setOcc = '';
-  const sets = state.sets.filter(x => !setOcc || x.occ === setOcc).sort(by === 'az'
+  const sets = all.filter(x => !setOcc || x.occ === setOcc).sort(by === 'az'
     ? (a, b) => a.name.localeCompare(b.name, 'it', { numeric:true }) || (b.date || '').localeCompare(a.date || '')
     : (a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name, 'it'));
   app.innerHTML = header('Scalette', '', '<button class="ib txt" data-act="newset">＋ Nuova</button>') +
-    '<div class="wrap">' + (state.sets.length > 1 || used.length ? '<div class="chips" style="padding-top:0">' +
+    '<div class="wrap">' + (all.length > 1 || used.length ? '<div class="chips" style="padding-top:0">' +
       '<button class="chip' + (by === 'date' ? ' on' : '') + '" data-act="setsort" data-by="date">Per data</button>' +
       '<button class="chip' + (by === 'az' ? ' on' : '') + '" data-act="setsort" data-by="az">A–Z</button>' +
       (used.length ? '<span style="border-left:1px solid var(--line);margin:0 2px"></span>' + ['', ...used].map(o => '<button class="chip' + (o === setOcc ? ' on' : '') + '" data-act="setocc" data-occ="' + esc(o) + '">' + (o ? esc(o) : 'Tutte') + '</button>').join('') : '') +
       '</div>' : '') +
     '<ul class="list">' + (sets.length ? sets.map(s =>
-      '<li class="item" data-act="openset" data-id="' + s.id + '"><div class="num">' + s.items.length + '</div><div class="bd"><div class="t">' + esc(s.name) + (s.occ ? ' <span class="badge">' + esc(s.occ) + '</span>' : '') + '</div><div class="s">' +
+      '<li class="item" data-act="openset" data-id="' + s.id + '"><div class="num">' + s.items.length + '</div><div class="bd"><div class="t">' + esc(s.name) + (isCoroSet(s) ? ' <span class="badge">del coro</span>' : '') + (s.occ ? ' <span class="badge">' + esc(s.occ) + '</span>' : '') + '</div><div class="s">' +
       esc([s.date ? fmtDate(s.date) : '', s.items.map(i => (songById(i.songId) || {}).title).filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'Vuota') + '</div></div>' +
-      '<button class="ib" data-act="delsetl" data-id="' + s.id + '" aria-label="Elimina scaletta" style="color:var(--muted)">🗑</button></li>').join('')
+      (isLocalSet(s) ? '<button class="ib" data-act="delsetl" data-id="' + s.id + '" aria-label="Elimina scaletta" style="color:var(--muted)">🗑</button>' : '') + '</li>').join('')
       : '<div class="empty">Nessuna scaletta.<br>Creane una per la prossima messa con “＋ Nuova”.</div>') + '</ul></div>';
 }
 function newSet(){
@@ -919,6 +934,8 @@ function viewSet(id){
   const s = setById(id);
   if (!s) return viewSets();
   cur = { set:s };
+  if (!isLocalSet(s)) return viewSetRO(s);
+  const extra = s.coro ? s.items.filter(i => !isShared(i.songId)).length : 0;
   app.innerHTML = header(s.name, backBtn, '<button class="ib txt" data-act="play" data-i="0">▶ Inizia</button>') +
     '<div class="wrap">' +
     '<div class="row"><label class="f"><span>Nome</span><input id="s_name" value="' + esc(s.name) + '"></label>' +
@@ -937,12 +954,31 @@ function viewSet(id){
     }).join('') + '</div>' +
     (s.items.length ? '' : '<div class="empty" style="padding:20px">La scaletta è vuota.</div>') +
     '<div class="btns"><button class="btn" data-act="additem">＋ Aggiungi canto</button><button class="btn sec" data-act="shareset">Condividi elenco</button></div>' +
+    (state.prefs.admin ? '<div class="card" style="margin-top:20px"><label class="hint" style="display:flex;gap:10px;align-items:flex-start;color:var(--text);margin:0"><input type="checkbox" id="s_coro" style="width:20px;height:20px;accent-color:var(--accent);flex:none"' + (s.coro ? ' checked' : '') + '>' +
+      '<span><b>Scaletta del coro</b>: la vedono tutti. Arriva sui telefoni quando carichi l’archivio su GitHub da <a href="#merge">Gestisci l’archivio</a>.</span></label>' +
+      (extra ? '<p class="hint" style="margin-bottom:0">⚠️ ' + extra + (extra === 1 ? ' canto di questa scaletta è' : ' canti di questa scaletta sono') + ' solo sul tuo telefono: gli altri non ' + (extra === 1 ? 'lo vedranno' : 'li vedranno') + ' finché non li aggiungi all’archivio comune.</p>' : '') + '</div>' : '') +
     '<div class="btns" style="margin-top:24px"><button class="btn dng" data-act="delset">Elimina scaletta</button></div></div>';
+  const coro = document.getElementById('s_coro');
+  if (coro) coro.addEventListener('change', () => { if (coro.checked) s.coro = true; else { delete s.coro; if ((state.shared.sets || []).some(x => x.id === s.id) && !state.setGone.includes(s.id)) state.setGone.push(s.id); } save(); viewSet(s.id); });
   const upd = () => { s.name = document.getElementById('s_name').value.trim() || 'Scaletta'; s.date = document.getElementById('s_date').value; save(); document.querySelector('.top h1').textContent = s.name; };
   document.getElementById('s_name').addEventListener('change', upd);
   document.getElementById('s_date').addEventListener('change', upd);
   document.getElementById('s_occ').addEventListener('change', e => { if (e.target.value) s.occ = e.target.value; else delete s.occ; save(); });
   app.querySelectorAll('select[data-act="moment"]').forEach(sel => sel.addEventListener('change', () => { s.items[+sel.dataset.i].moment = sel.value; save(); }));
+}
+function viewSetRO(s){
+  app.innerHTML = header(s.name, backBtn, '<button class="ib txt" data-act="play" data-i="0">▶ Inizia</button>') +
+    '<div class="wrap"><p class="hint" style="margin-top:0"><span class="badge" style="margin-left:0">del coro</span> ' +
+    esc([s.date ? fmtDate(s.date) : '', s.occ || ''].filter(Boolean).join(' · ')) + '</p>' +
+    '<p class="hint">Scaletta preparata per tutto il coro: la aggiorna chi gestisce l’archivio. Per cambiarla, copiala tra le tue.</p>' +
+    '<ul class="list">' + s.items.map((it, i) => {
+      const so = songById(it.songId);
+      const k = so ? fmtChord(so.key || firstChord(so.body), it.shift || 0, state.prefs.notation) : '';
+      return '<li class="item" data-act="play" data-i="' + i + '"><div class="num">' + (i + 1) + '</div><div class="bd"><div class="t">' + esc(so ? so.title : '(canto non presente nell’archivio)') +
+        (k ? ' <span style="color:var(--chord);font-size:13px">' + esc(k) + '</span>' : '') + '</div>' + (it.moment ? '<div class="s">' + esc(it.moment) + '</div>' : '') + '</div></li>';
+    }).join('') + '</ul>' +
+    (s.items.length ? '' : '<div class="empty" style="padding:20px">La scaletta è vuota.</div>') +
+    '<div class="btns"><button class="btn sec" data-act="copyset">Copia nelle mie scalette</button><button class="btn sec" data-act="shareset">Condividi elenco</button></div></div>';
 }
 function pickSong(cb){
   const m = modal('Scegli un canto', '<input id="pq" type="search" placeholder="Cerca…" style="width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);margin-bottom:10px;font-size:16px"><ul class="list" id="pres"></ul>');
@@ -1690,9 +1726,11 @@ function mergeSummary(){
   if (r.nNew) parts.push(r.nNew + ' nuov' + (r.nNew === 1 ? 'o' : 'i'));
   if (r.nMod) parts.push(r.nMod + ' modificat' + (r.nMod === 1 ? 'o' : 'i'));
   if (r.nRem) parts.push(r.nRem + ' tolt' + (r.nRem === 1 ? 'o' : 'i'));
-  m.innerHTML = (parts.length ? 'Cambiamenti: ' + parts.join(', ') + '. ' : 'Nessun cambiamento scelto. ') + 'Il nuovo archivio conterrà ' + r.songs.length + ' canti.' +
+  if (r.nSets) parts.push('scalette del coro');
+  m.innerHTML = (parts.length ? 'Cambiamenti: ' + parts.join(', ') + '. ' : 'Nessun cambiamento scelto. ') + 'Il nuovo archivio conterrà ' + r.songs.length + ' canti e ' + r.sets.length + (r.sets.length === 1 ? ' scaletta del coro.' : ' scalette del coro.') +
+    (r.missing ? ' ⚠️ ' + r.missing + (r.missing === 1 ? ' canto delle scalette del coro non è' : ' canti delle scalette del coro non sono') + ' nell’archivio comune: gli altri non li vedranno.' : '') +
     (r.nRem ? ' <b>Verrà salvato un backup dell’archivio attuale (' + state.shared.songs.length + ' canti).</b>' : '');
-  const n = r.nNew + r.nMod + r.nRem, lbl = ' (' + n + ' cambiament' + (n === 1 ? 'o' : 'i') + ')';
+  const n = r.nNew + r.nMod + r.nRem + r.nSets, lbl = ' (' + n + ' cambiament' + (n === 1 ? 'o' : 'i') + ')';
   b.disabled = !n; b.style.opacity = n ? '' : '.5';
   const up = document.getElementById('mup');
   if (up){ up.disabled = !n || uploading; up.style.opacity = n ? '' : '.5'; up.textContent = uploading ? 'Caricamento su GitHub…' : '☁️ Carica su GitHub' + lbl; b.textContent = '⬇︎ Scarica il file'; }
@@ -1706,18 +1744,22 @@ function mergeResult(){
   const ids = new Set(state.shared.songs.map(s => s.id));
   const news = on.filter(x => x.kind === 'new');
   for (const x of news){ const s = cleanSong(x.song); if (ids.has(s.id)) s.id = uid(); ids.add(s.id); songs.push(s); }
-  return { songs, nNew:news.length, nMod:mods.size, nRem:state.shared.songs.length - kept.length };
+  const sets = state.sets.filter(x => x.coro).map(cleanSet);
+  const nSets = JSON.stringify(sets) !== JSON.stringify((state.shared.sets || []).map(cleanSet)) ? 1 : 0;
+  const songIds = new Set(songs.map(x => x.id));
+  const missing = new Set(sets.flatMap(x => x.items.map(i => i.songId)).filter(id => !songIds.has(id))).size;
+  return { songs, sets, nSets, missing, nNew:news.length, nMod:mods.size, nRem:state.shared.songs.length - kept.length };
 }
 let uploading = false;
 async function mergeMake(mode){
   const r = mergeResult();
-  if (!(r.nNew + r.nMod + r.nRem) || uploading) return;
+  if (!(r.nNew + r.nMod + r.nRem + r.nSets) || uploading) return;
   if (!state.prefs.pass){ askPassword('set', () => mergeMake(mode)); return; }   // l'archivio si pubblica solo cifrato
   if (mode === 'upload' && !state.prefs.ghToken){ connectGitHub(() => mergeMake(mode)); return; }
   const today = new Date().toISOString().slice(0, 10);
   // il backup è l'archivio com'era prima dell'ultima cancellazione; se oggi non si toglie nulla resta quello di prima
   const backup = r.nRem ? { date:today, songs:state.shared.songs.map(cleanSong) } : state.shared.backup;
-  const data = { app:'canti', updated:today, rev:Date.now(), songs:r.songs };
+  const data = { app:'canti', updated:today, rev:Date.now(), songs:r.songs, sets:r.sets };
   if (backup && backup.songs && backup.songs.length) data.backup = backup;
   const text = JSON.stringify(await encryptArchive(data, state.prefs.pass));
   if (mode !== 'upload'){
@@ -1728,7 +1770,7 @@ async function mergeMake(mode){
   }
   uploading = true;
   const b = document.getElementById('mup'); if (b){ b.disabled = true; b.textContent = 'Caricamento su GitHub…'; }
-  const parts = [r.nNew && r.nNew + ' nuovi', r.nMod && r.nMod + ' modificati', r.nRem && r.nRem + ' tolti'].filter(Boolean).join(', ');
+  const parts = [r.nNew && r.nNew + ' nuovi', r.nMod && r.nMod + ' modificati', r.nRem && r.nRem + ' tolti', r.nSets && 'scalette del coro'].filter(Boolean).join(', ');
   let res; try { res = await ghUpload(text, 'Archivio canti: ' + parts + ' (' + (state.prefs.name || 'app') + ')'); } catch(e){ res = { ok:false, status:0 }; }
   uploading = false;
   if (!res.ok){ toast(ghError(res.status), 6000); if (res.status === 401) { delete state.prefs.ghToken; save(); } mergeSummary(); return; }
@@ -1963,7 +2005,8 @@ const ACT = {
   openset: el => { location.hash = '#set-' + el.dataset.id; },
   setsort: el => { state.prefs.setSort = el.dataset.by; save(); viewSets(); },
   setocc: el => { setOcc = el.dataset.occ; viewSets(); },
-  delsetl: el => { const st = setById(el.dataset.id); if (st) askConfirm('Eliminare la scaletta “' + st.name + '”?', 'Elimina scaletta', () => { state.sets = state.sets.filter(x => x !== st); save(); viewSets(); }); },
+  delsetl: el => { const st = setById(el.dataset.id); if (st && isLocalSet(st)) askConfirm('Eliminare la scaletta “' + st.name + '”?' + (st.coro ? ' È una scaletta del coro: sparisce per tutti quando carichi l’archivio su GitHub.' : ''), 'Elimina scaletta', () => { forgetSet(st); viewSets(); }); },
+  copyset: () => { const c = Object.assign(cleanSet(cur.set), { id:uid(), name:cur.set.name }); state.sets.push(c); save(); toast('Copiata tra le tue scalette'); location.hash = '#set-' + c.id; },
   play: el => { const s = cur.set; if (!s.items.length){ toast('Aggiungi prima qualche canto'); return; } location.hash = '#play-' + s.id + '-' + (+el.dataset.i || 0); },
   mv: el => {
     const s = cur.set, i = +el.dataset.i, j = i + (+el.dataset.d);
@@ -1972,7 +2015,7 @@ const ACT = {
   },
   rmitem: el => { cur.set.items.splice(+el.dataset.i, 1); save(); viewSet(cur.set.id); },
   additem: () => { const s = cur.set; pickSong(song => { addToSet(s, song, getShift(song.id)); viewSet(s.id); }); },
-  delset: () => { const st = cur.set; askConfirm('Eliminare la scaletta “' + st.name + '”?', 'Elimina scaletta', () => { state.sets = state.sets.filter(x => x !== st); save(); location.hash = '#sets'; }); },
+  delset: () => { const st = cur.set; askConfirm('Eliminare la scaletta “' + st.name + '”?' + (st.coro ? ' È una scaletta del coro: sparisce per tutti quando carichi l’archivio su GitHub.' : ''), 'Elimina scaletta', () => { forgetSet(st); location.hash = '#sets'; }); },
   shareset: () => {
     const s = cur.set;
     const txt = s.name + '\n' + s.items.map((it, i) => { const so = songById(it.songId); if (!so) return null;
