@@ -902,7 +902,7 @@ function readForm(){
 /* ---------- Scalette ---------- */
 function nextSunday(){ const d = new Date(); d.setDate(d.getDate() + ((7 - d.getDay()) % 7)); return d.toISOString().slice(0, 10); }
 const fmtDate = iso => { try { return new Date(iso + 'T12:00').toLocaleDateString('it-IT', { weekday:'short', day:'numeric', month:'short' }); } catch(e){ return iso; } };
-const OCCASIONI = ['Ordinario','Natale','Pasqua','Matrimonio','Battesimo','Funerale','Santi','Giovedì Santo','Venerdì Santo','Sabato Santo'];
+const OCCASIONI = ['Ordinario','Avvento','Natale','Quaresima','Giovedì Santo','Venerdì Santo','Sabato Santo','Pasqua','Pentecoste','Santi','Battesimo','Prima Comunione','Cresima','Matrimonio','Funerale'];
 let setOcc = '';
 function viewSets(){
   const by = state.prefs.setSort === 'az' ? 'az' : 'date';
