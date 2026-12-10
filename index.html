@@ -904,25 +904,38 @@ function nextSunday(){ const d = new Date(); d.setDate(d.getDate() + ((7 - d.get
 const fmtDate = iso => { try { return new Date(iso + 'T12:00').toLocaleDateString('it-IT', { weekday:'short', day:'numeric', month:'short' }); } catch(e){ return iso; } };
 const OCCASIONI = ['Ordinario','Avvento','Natale','Quaresima','Giovedì Santo','Venerdì Santo','Sabato Santo','Pasqua','Pentecoste','Santi','Battesimo','Prima Comunione','Cresima','Matrimonio','Funerale'];
 let setOcc = '';
+let setQ = '';
+const fmtDateY = iso => { try { return new Date(iso + 'T12:00').toLocaleDateString('it-IT', { day:'numeric', month:'long', year:'numeric' }); } catch(e){ return iso; } };
 function viewSets(){
   const by = state.prefs.setSort === 'az' ? 'az' : 'date';
   const all = allSets();
   const used = OCCASIONI.filter(o => all.some(x => x.occ === o));
   if (setOcc && !used.includes(setOcc)) setOcc = '';
-  const sets = all.filter(x => !setOcc || x.occ === setOcc).sort(by === 'az'
-    ? (a, b) => a.name.localeCompare(b.name, 'it', { numeric:true }) || (b.date || '').localeCompare(a.date || '')
-    : (a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name, 'it'));
   app.innerHTML = header('Scalette', '', '<button class="ib txt" data-act="newset">＋ Nuova</button>') +
+    (all.length > 3 || setQ ? '<div class="search"><input id="sq" type="search" placeholder="Cerca: nome, anno, occasione, canto…" autocomplete="off" value="' + esc(setQ) + '"></div>' : '') +
     '<div class="wrap">' + (all.length > 1 || used.length ? '<div class="chips" style="padding-top:0">' +
       '<button class="chip' + (by === 'date' ? ' on' : '') + '" data-act="setsort" data-by="date">Per data</button>' +
       '<button class="chip' + (by === 'az' ? ' on' : '') + '" data-act="setsort" data-by="az">A–Z</button>' +
       (used.length ? '<span style="border-left:1px solid var(--line);margin:0 2px"></span>' + ['', ...used].map(o => '<button class="chip' + (o === setOcc ? ' on' : '') + '" data-act="setocc" data-occ="' + esc(o) + '">' + (o ? esc(o) : 'Tutte') + '</button>').join('') : '') +
       '</div>' : '') +
-    '<ul class="list">' + (sets.length ? sets.map(s =>
+    '<ul class="list" id="setres"></ul></div>';
+  renderSets();
+  const q = document.getElementById('sq');
+  if (q) q.addEventListener('input', () => { setQ = q.value; renderSets(); });
+}
+function renderSets(){
+  const by = state.prefs.setSort === 'az' ? 'az' : 'date', all = allSets();
+  const terms = norm(setQ).trim().split(/\s+/).filter(Boolean);
+  const thisYear = String(new Date().getFullYear());
+  const sets = all.filter(x => (!setOcc || x.occ === setOcc) && (!terms.length || (h => terms.every(w => h.includes(w)))(norm([x.name, x.occ, x.date, x.date ? fmtDateY(x.date) : '', ...x.items.map(i => (songById(i.songId) || {}).title)].join(' ')))))
+    .sort(by === 'az'
+    ? (a, b) => a.name.localeCompare(b.name, 'it', { numeric:true }) || (b.date || '').localeCompare(a.date || '')
+    : (a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name, 'it'));
+  document.getElementById('setres').innerHTML = sets.length ? sets.map(s =>
       '<li class="item" data-act="openset" data-id="' + s.id + '"><div class="num">' + s.items.length + '</div><div class="bd"><div class="t">' + esc(s.name) + (isCoroSet(s) ? ' <span class="badge">del coro</span>' : '') + (s.occ ? ' <span class="badge">' + esc(s.occ) + '</span>' : '') + '</div><div class="s">' +
-      esc([s.date ? fmtDate(s.date) : '', s.items.map(i => (songById(i.songId) || {}).title).filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'Vuota') + '</div></div>' +
+      esc([s.date ? fmtDate(s.date) + (s.date.slice(0, 4) !== thisYear ? ' ' + s.date.slice(0, 4) : '') : '', s.items.map(i => (songById(i.songId) || {}).title).filter(Boolean).join(', ')].filter(Boolean).join(' · ') || 'Vuota') + '</div></div>' +
       (isLocalSet(s) ? '<button class="ib" data-act="delsetl" data-id="' + s.id + '" aria-label="Elimina scaletta" style="color:var(--muted)">🗑</button>' : '') + '</li>').join('')
-      : '<div class="empty">Nessuna scaletta.<br>Creane una per la prossima messa con “＋ Nuova”.</div>') + '</ul></div>';
+    : '<div class="empty">' + (all.length ? 'Nessuna scaletta trovata.' : 'Nessuna scaletta.<br>Creane una per la prossima messa con “＋ Nuova”.') + '</div>';
 }
 function newSet(){
   const date = nextSunday();
