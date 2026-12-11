@@ -912,7 +912,7 @@ function viewSets(){
   const used = OCCASIONI.filter(o => all.some(x => x.occ === o));
   if (setOcc && !used.includes(setOcc)) setOcc = '';
   app.innerHTML = header('Scalette', '', '<button class="ib txt" data-act="newset">＋ Nuova</button>') +
-    (all.length > 3 || setQ ? '<div class="search"><input id="sq" type="search" placeholder="Cerca: nome, anno, occasione, canto…" autocomplete="off" value="' + esc(setQ) + '"></div>' : '') +
+    (all.length || setQ ? '<div class="search"><input id="sq" type="search" placeholder="Cerca: nome, anno, occasione, canto…" autocomplete="off" value="' + esc(setQ) + '"></div>' : '') +
     '<div class="wrap">' + (all.length > 1 || used.length ? '<div class="chips" style="padding-top:0">' +
       '<button class="chip' + (by === 'date' ? ' on' : '') + '" data-act="setsort" data-by="date">Per data</button>' +
       '<button class="chip' + (by === 'az' ? ' on' : '') + '" data-act="setsort" data-by="az">A–Z</button>' +
