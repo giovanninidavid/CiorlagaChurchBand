@@ -804,7 +804,7 @@ function viewSong(id, setId, idx){
       '<div class="grp"><button class="tb" data-act="tr" data-d="-1" aria-label="Abbassa di mezzo tono">−½</button>' +
         '<button class="kv" data-act="tr0" title="Tocca per tornare al tono originale">' + esc(keyTxt) + (shift ? ' <small>(' + (shift > 0 ? '+' : '') + shift + ')</small>' : '') + '</button>' +
         '<button class="tb" data-act="tr" data-d="1" aria-label="Alza di mezzo tono">+½</button></div>' +
-      (!set && shift ? '<button class="tb on" data-act="savekey">💾 Salva in ' + esc(keyTxt) + '</button>' : '') +
+      (shift ? '<button class="tb on" data-act="savekey">💾 Salva in ' + esc(keyTxt) + '</button>' : '') +
       '<div class="grp"><button class="tb" data-act="fs" data-d="-1">A−</button><button class="tb" data-act="fs" data-d="1">A+</button></div>' +
       '<button class="tb' + (p.chords ? ' on' : '') + '" data-act="tgch">Accordi</button>' +
       '<button class="tb" data-act="nota">' + ntLbl + '</button>' +
@@ -1808,6 +1808,7 @@ function mergeRestore(){
 }
 
 /* ---------- Opzioni, backup ---------- */
+const APPV = '25';
 function viewSettings(){
   const p = state.prefs;
   const opt = (v, l, curv) => '<option value="' + v + '"' + (v === curv ? ' selected' : '') + '>' + l + '</option>';
@@ -1817,7 +1818,7 @@ function viewSettings(){
   all.forEach(x => [...new Set(x.tags || [])].forEach(t => { cnt[t] = (cnt[t] || 0) + 1; }));
   const nNo = all.filter(x => !(x.tags || []).length).length;
   const tagOrd = Object.keys(cnt).sort((x, y) => (ADATTO.indexOf(x) + 1 || 99) - (ADATTO.indexOf(y) + 1 || 99) || (MOMENTI.indexOf(x) + 1 || 99) - (MOMENTI.indexOf(y) + 1 || 99) || x.localeCompare(y, 'it'));
-  app.innerHTML = header('Opzioni') + '<div class="wrap">' +
+  app.innerHTML = header('Opzioni', '', '<span class="hint" style="margin:0 8px 0 0">versione ' + APPV + '</span>') + '<div class="wrap">' +
     '<div class="card"><h2>Canti nell’archivio: ' + all.length + '</h2>' +
     '<p class="hint" style="margin-top:0">Quanti canti ci sono per ogni categoria (un canto può stare in più categorie). Tocca una categoria per vedere i canti.</p>' +
     '<div class="chips" style="flex-wrap:wrap;overflow:visible">' +
@@ -1984,14 +1985,14 @@ const ACT = {
   },
   dbtno: el => doubtDone(el.closest('.dbt'), ''),
   savekey: () => {
-    const song = cur.song, d = getShift(song.id);
+    const song = cur.song, d = cur.item ? (cur.item.shift || 0) : getShift(song.id);
     if (!song || !d) return;
     let s = localById(song.id);
     if (!s){ s = cleanSong(song); state.songs.push(s); }   // un canto comune modificato diventa una copia personale con lo stesso id
     s.body = transposeBody(s.body, d);
     s.key = transposeKey(s.key || firstChord(song.body), d);
     s.updated = Date.now();
-    delete state.shifts[song.id];
+    if (cur.item) cur.item.shift = 0; else delete state.shifts[song.id];
     if (save()){ rerenderSong(); toast('Tonalità salvata: ' + (s.key || '') + (isShared(s.id) ? '. Per il coro: Opzioni → Gestisci l’archivio → carica su GitHub' : ''), 4500); }
   },
   edtr: el => {
