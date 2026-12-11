@@ -683,15 +683,16 @@ function route(){
   closeModal();
   const parts = location.hash.slice(1).split('-').filter(Boolean);
   const [a, b, c] = parts;
+  const rest = parts.slice(1).join('-');   // l'id di un canto può contenere dei trattini
   let nav = 'home';
   wakeOff();
   asStop();
   if (a !== 'merge') merge = null;   // la raccolta delle proposte riparte da zero quando esci
   cur = {};
   if (!a || a === 'home') viewHome();
-  else if (a === 'song') viewSong(b, null, null);
+  else if (a === 'song') viewSong(rest, null, null);
   else if (a === 'play') { viewSong(null, b, +c || 0); nav = 'sets'; }
-  else if (a === 'edit') viewEdit(b);
+  else if (a === 'edit') viewEdit(rest);
   else if (a === 'sets') { viewSets(); nav = 'sets'; }
   else if (a === 'set') { viewSet(b); nav = 'sets'; }
   else if (a === 'scan') { viewScan(); nav = 'scan'; }
