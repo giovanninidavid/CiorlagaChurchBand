@@ -467,6 +467,8 @@ function fmtChord(raw, shift, notation){
   const nm = i => names[((i + shift) % 12 + 12) % 12];
   return nm(p.n) + p.suf + (p.bass != null ? '/' + nm(p.bass) : '');
 }
+const transposeBody = (body, d) => String(body || '').replace(/\[([^\]]+)\]/g, (m, c) => parseChord(c) ? '[' + fmtChord(c, d, 'orig') + ']' : m);
+const transposeKey = (key, d) => key && parseChord(key) ? fmtChord(key, d, 'orig') : key;
 function firstChord(body){ const m = /\[([^\]]+)\]/.exec(body || ''); return m && parseChord(m[1]) ? m[1] : ''; }
 
 /* ---------- conversione "accordi sopra il testo" -> ChordPro ---------- */
@@ -802,6 +804,7 @@ function viewSong(id, setId, idx){
       '<div class="grp"><button class="tb" data-act="tr" data-d="-1" aria-label="Abbassa di mezzo tono">−½</button>' +
         '<button class="kv" data-act="tr0" title="Tocca per tornare al tono originale">' + esc(keyTxt) + (shift ? ' <small>(' + (shift > 0 ? '+' : '') + shift + ')</small>' : '') + '</button>' +
         '<button class="tb" data-act="tr" data-d="1" aria-label="Alza di mezzo tono">+½</button></div>' +
+      (!set && shift ? '<button class="tb on" data-act="savekey">💾 Salva in ' + esc(keyTxt) + '</button>' : '') +
       '<div class="grp"><button class="tb" data-act="fs" data-d="-1">A−</button><button class="tb" data-act="fs" data-d="1">A+</button></div>' +
       '<button class="tb' + (p.chords ? ' on' : '') + '" data-act="tgch">Accordi</button>' +
       '<button class="tb" data-act="nota">' + ntLbl + '</button>' +
@@ -861,6 +864,7 @@ function viewEdit(id){
       '<input id="e_ad2" aria-label="Adatto per (libero)" value="' + esc(ad[1]) + '" placeholder="Es. Ingresso">' +
       '<input id="e_ad3" aria-label="Adatto per (libero)" value="' + esc(ad[2]) + '" placeholder="Es. Avvento"></div></div>' +
     '<label class="f"><span>Testo e accordi</span><textarea id="e_body" spellcheck="false" autocapitalize="off" placeholder="[Do]Testo con gli [Sol]accordi tra parentesi quadre">' + esc(s.body) + '</textarea></label>' +
+    '<div class="btns" style="align-items:center"><span class="hint" style="margin:0">Cambia tonalità a tutto il canto:</span><button class="btn sec" data-act="edtr" data-d="-1">−½ tono</button><button class="btn sec" data-act="edtr" data-d="1">+½ tono</button></div>' +
     '<div class="btns"><button class="btn sec" data-act="convert">Converti “accordi sopra il testo”</button><button class="btn sec" data-act="preview">Anteprima</button></div>' +
     '<p class="hint">Formato <b>ChordPro</b>: metti l’accordo tra parentesi quadre davanti alla sillaba, es. <code>[Re]Si apre il [La]cielo</code>. ' +
     'Righe speciali: <code>{c: Strofa}</code> per un’etichetta, <code>{soc}</code> … <code>{eoc}</code> per il ritornello. ' +
@@ -1979,6 +1983,25 @@ const ACT = {
     doubtDone(item, '[' + itChord(c) + ']');
   },
   dbtno: el => doubtDone(el.closest('.dbt'), ''),
+  savekey: () => {
+    const song = cur.song, d = getShift(song.id);
+    if (!song || !d) return;
+    let s = localById(song.id);
+    if (!s){ s = cleanSong(song); state.songs.push(s); }   // un canto comune modificato diventa una copia personale con lo stesso id
+    s.body = transposeBody(s.body, d);
+    s.key = transposeKey(s.key || firstChord(song.body), d);
+    s.updated = Date.now();
+    delete state.shifts[song.id];
+    if (save()){ rerenderSong(); toast('Tonalità salvata: ' + (s.key || '') + (isShared(s.id) ? '. Per il coro: Opzioni → Gestisci l’archivio → carica su GitHub' : ''), 4500); }
+  },
+  edtr: el => {
+    const d = +el.dataset.d, ta = document.getElementById('e_body'), k = document.getElementById('e_key');
+    const k0 = k.value.trim() || firstChord(ta.value);
+    ta.value = transposeBody(ta.value, d);
+    k.value = transposeKey(k0, d);
+    toast('Tonalità: ' + (k.value || '—') + ' · ricordati di salvare');
+    if (document.getElementById('pv').innerHTML) ACT.preview();
+  },
   savesong: () => {
     const f = readForm();
     if (!f.title){ toast('Inserisci il titolo'); document.getElementById('e_title').focus(); return; }
