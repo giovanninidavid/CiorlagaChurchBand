@@ -544,22 +544,56 @@ function lineHTML(line, shift, nt){
     w.map(p => '<span class="p"><span class="ch">' + (p.c ? esc(fmtChord(p.c, shift, nt)) : '') +
       '</span><span class="ly">' + esc(p.t) + '</span></span>').join('') + '</span>').join('') + '</div>';
 }
+const RIT_RE = /^[(\s]*rit(?:ornello)?\b\.?/i;
+const dirOf = line => line.trim().match(/^\{\s*([a-z_]+)\s*(?::\s*(.*?))?\s*\}$/i);
+// Rimando al ritornello ("{c: Rit.}", "Rit. x2"…) senza testo subito sotto: va espanso per esteso
+function isRitRef(lines, i){
+  const t = lines[i].trim(), d = dirOf(t);
+  const txt = d ? (['c','comment','ci','comment_italic','cb','highlight'].includes(d[1].toLowerCase()) ? d[2] || '' : null) : (/\[/.test(t) ? null : t);
+  if (txt == null || txt.length > 40 || !RIT_RE.test(txt)) return false;
+  for (let j = i + 1; j < lines.length; j++){
+    const n = lines[j].trim();
+    if (!n) return true;
+    const dn = dirOf(n);
+    if (dn) return !/^(soc|start_of_chorus)$/i.test(dn[1]);
+    return false;
+  }
+  return true;
+}
 function renderBody(body, shift, nt){
-  let html = '', inChorus = false;
-  for (const raw of String(body || '').replace(/\r/g, '').split('\n')){
-    const line = raw.replace(/\s+$/, '');
-    const d = line.trim().match(/^\{\s*([a-z_]+)\s*(?::\s*(.*?))?\s*\}$/i);
+  const lines = String(body || '').replace(/\r/g, '').split('\n').map(x => x.replace(/\s+$/, ''));
+  const choruses = []; let cb = null;
+  for (const l of lines){
+    const d = dirOf(l);
+    if (d && /^(soc|start_of_chorus)$/i.test(d[1])){ cb = []; continue; }
+    if (d && /^(eoc|end_of_chorus)$/i.test(d[1])){ if (cb && cb.some(x => x.trim())) choruses.push(cb); cb = null; continue; }
+    if (cb) cb.push(l);
+  }
+  if (cb && cb.some(x => x.trim())) choruses.push(cb);
+  let html = '', inChorus = false, seen = 0;
+  const lineOut = line => {
+    if (!line.trim()) return '<div class="gap"></div>';
+    if (!/\[[^\]]*\]/.test(line)) return '<div class="ln nc">' + esc(line) + '</div>';
+    return lineHTML(line, shift, nt);
+  };
+  lines.forEach((line, i) => {
+    const d = dirOf(line);
+    if (!inChorus && choruses.length && isRitRef(lines, i)){
+      const ch = choruses[Math.max(0, seen - 1)];
+      const lbl = d ? (d[2] || '') : line.trim();
+      while (ch.length && !ch[0].trim()) ch.shift();
+      html += '<div class="chorus rep"><div class="cmt">' + esc(lbl) + '</div>' + ch.filter(x => !dirOf(x)).map(lineOut).join('') + '</div>';
+      return;
+    }
     if (d){
       const k = d[1].toLowerCase(), v = d[2] || '';
       if (['c','comment','ci','comment_italic','cb','highlight'].includes(k)) html += '<div class="cmt">' + esc(v) + '</div>';
-      else if (k === 'soc' || k === 'start_of_chorus'){ if (!inChorus){ html += '<div class="chorus">' + (v ? '<div class="cmt">' + esc(v) + '</div>' : ''); inChorus = true; } }
+      else if (k === 'soc' || k === 'start_of_chorus'){ if (!inChorus){ html += '<div class="chorus">' + (v ? '<div class="cmt">' + esc(v) + '</div>' : ''); inChorus = true; seen++; } }
       else if ((k === 'eoc' || k === 'end_of_chorus') && inChorus){ html += '</div>'; inChorus = false; }
-      continue;
+      return;
     }
-    if (!line.trim()) { html += '<div class="gap"></div>'; continue; }
-    if (!/\[[^\]]*\]/.test(line)) { html += '<div class="ln nc">' + esc(line) + '</div>'; continue; }
-    html += lineHTML(line, shift, nt);
-  }
+    html += lineOut(line);
+  });
   if (inChorus) html += '</div>';
   return html;
 }
@@ -1808,7 +1842,7 @@ function mergeRestore(){
 }
 
 /* ---------- Opzioni, backup ---------- */
-const APPV = '25';
+const APPV = '26';
 function viewSettings(){
   const p = state.prefs;
   const opt = (v, l, curv) => '<option value="' + v + '"' + (v === curv ? ' selected' : '') + '>' + l + '</option>';
