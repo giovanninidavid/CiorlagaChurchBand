@@ -170,9 +170,10 @@ code{background:var(--surface2);padding:1px 5px;border-radius:5px;font-size:.9em
 .thumbs img{height:110px;border-radius:8px;border:1px solid var(--line)}
 
 /* setlist items */
-.si{display:flex;align-items:center;gap:8px;padding:10px;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
+.si{display:flex;align-items:center;gap:8px;padding:10px;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
 .si .bd{flex:1;min-width:0;cursor:pointer}
 .si .mom{display:flex;justify-content:center;margin-top:4px}
+.si:active{background:var(--surface2)}
 .si select{border:1px solid var(--line);background:var(--surface2);border-radius:999px;padding:2px 10px;font-size:12px;color:var(--muted);max-width:70%;text-align:center;text-align-last:center}
 .si .t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 0;cursor:pointer}
 .si .ib{min-width:34px;height:34px;font-size:16px;border:1px solid var(--line)}
@@ -996,8 +997,8 @@ function viewSet(id){
     '<div id="items">' + s.items.map((it, i) => {
       const so = songById(it.songId);
       const k = so ? fmtChord(so.key || firstChord(so.body), it.shift || 0, state.prefs.notation) : '';
-      return '<div class="si"><div style="flex:1;min-width:0">' +
-        '<div class="t bd" data-act="play" data-i="' + i + '">' + esc(so ? so.title : '(canto eliminato)') + (k ? ' <span style="color:var(--chord);font-size:13px">' + esc(k) + '</span>' : '') + '</div>' +
+      return '<div class="si" data-act="play" data-i="' + i + '"><div class="bd" style="flex:1;min-width:0">' +
+        '<div class="t">' + esc(so ? so.title : '(canto eliminato)') + (k ? ' <span style="color:var(--chord);font-size:13px">' + esc(k) + '</span>' : '') + '</div>' +
         '<div class="mom"><select data-act="moment" data-i="' + i + '" aria-label="Momento"><option value="">— momento —</option>' + MOMENTI.map(m => '<option' + (m === it.moment ? ' selected' : '') + '>' + esc(m) + '</option>').join('') +
         (it.moment && !MOMENTI.includes(it.moment) ? '<option selected>' + esc(it.moment) + '</option>' : '') + '</select></div></div>' +
         '<button class="ib" data-act="mv" data-i="' + i + '" data-d="-1" aria-label="Su">↑</button>' +
